@@ -368,26 +368,33 @@ Return the particle mass of neutral component `c`.
 function species_mass end
 
 """
-    deposit_neutral_source!(model::AbstractNeutralModel, loc, src::MomentSource, species = 1)
+    deposit_neutral_source!(model::AbstractNeutralModel, loc, src::MomentSource, species = 1;
+                            source_volume = nothing)
 
 Accumulate volumetric neutral source `src` for `species` at grid index or position `loc`.
-Dispatches on [`coupling_mode`](@ref): compiles to a zero-cost no-op for
-[`OneWayCoupling`](@ref) models.
+When `source_volume` is provided on a continuous grid model (such as a spherical grid), the
+deposited CIC source is weighted by `source_volume / cell_volume(grid, corner)` so that
+volume-integrated totals are conserved across non-uniform cells. Dispatches on
+[`coupling_mode`](@ref): compiles to a zero-cost no-op for [`OneWayCoupling`](@ref) models.
 """
 @inline function deposit_neutral_source!(
-        model::AbstractNeutralModel, loc, src::MomentSource, species::Integer = 1,
+        model::AbstractNeutralModel, loc, src::MomentSource, species::Integer = 1;
+        source_volume::Union{Nothing, Real} = nothing,
     )
-    return _deposit_neutral_source!(coupling_mode(model), model, loc, src, species)
+    return _deposit_neutral_source!(
+        coupling_mode(model), model, loc, src, species, source_volume,
+    )
 end
 
 @inline _deposit_neutral_source!(
-    ::OneWayCoupling, ::AbstractNeutralModel, loc, ::MomentSource, ::Integer,
+    ::OneWayCoupling, ::AbstractNeutralModel, loc, ::MomentSource, ::Integer, source_volume = nothing,
 ) = nothing
 
 function _deposit_neutral_source!(
-        ::TwoWayCoupling, model::AbstractNeutralModel, loc, src::MomentSource, species::Integer,
+        ::TwoWayCoupling, model::AbstractNeutralModel, loc, src::MomentSource,
+        species::Integer, source_volume = nothing,
     )
-    throw(MethodError(_deposit_neutral_source!, (TwoWayCoupling(), model, loc, src, species)))
+    throw(MethodError(_deposit_neutral_source!, (TwoWayCoupling(), model, loc, src, species, source_volume)))
 end
 
 """
@@ -512,6 +519,7 @@ automatically.
     quantity === :time && return v / scale.t0
     quantity === :frequency && return v * scale.t0
     quantity === :cross_section && return v * (scale.n0 * scale.L0)
+    quantity === :rate_coefficient && return v * (scale.n0 * scale.t0)
     quantity === :energy && return v / scale.T0
     quantity === :temperature && return (v * FT(KB_SI)) / scale.T0
     quantity === :number_rate && return v * (scale.t0 / scale.n0)
@@ -535,6 +543,7 @@ Convert a dimensionless code-unit value `val` of kind `quantity` back to SI unit
     quantity === :time && return v * scale.t0
     quantity === :frequency && return v / scale.t0
     quantity === :cross_section && return v / (scale.n0 * scale.L0)
+    quantity === :rate_coefficient && return v / (scale.n0 * scale.t0)
     quantity === :energy && return v * scale.T0
     quantity === :temperature && return (v * scale.T0) / FT(KB_SI)
     quantity === :number_rate && return v * (scale.n0 / scale.t0)

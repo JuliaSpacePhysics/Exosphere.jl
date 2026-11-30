@@ -4,6 +4,7 @@ authors = ["Hongyang Zhou <hyzhou@umich.edu> and contributors"]
 version = "0.1.0"
 
 [deps]
+Atomix = "a9b6321e-bd34-4604-b9c9-b65b8de01458"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MuladdMacro = "46d2c3a1-f734-5fdb-9937-b9b9aeba4221"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
@@ -24,6 +25,7 @@ ExosphereUnitfulExt = "Unitful"
 [compat]
 Adapt = "4"
 Aqua = "0.8"
+Atomix = "1"
 ExplicitImports = "1"
 ForwardDiff = "0.10, 1"
 LinearAlgebra = "1"

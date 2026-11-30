@@ -46,6 +46,8 @@ function Exosphere.to_code_units(scale::UnitScale{FT}, q::AbstractQuantity) wher
         return FT(ustrip(u"s^-1", q)) * scale.t0
     elseif d == dimension(u"m^2")
         return FT(ustrip(u"m^2", q)) * (scale.n0 * scale.L0)
+    elseif d == dimension(u"m^3 * s^-1")
+        return FT(ustrip(u"m^3 * s^-1", q)) * (scale.n0 * scale.t0)
     elseif d == dimension(u"J")
         return FT(ustrip(u"J", q)) / scale.T0
     elseif d == dimension(u"K")
@@ -77,6 +79,8 @@ function Exosphere.from_code_units(scale::UnitScale{FT}, val::Real, unit::Units)
         return uconvert(unit, (v / scale.t0) * u"s^-1")
     elseif d == dimension(u"m^2")
         return uconvert(unit, (v / (scale.n0 * scale.L0)) * u"m^2")
+    elseif d == dimension(u"m^3 * s^-1")
+        return uconvert(unit, (v / (scale.n0 * scale.t0)) * u"m^3 * s^-1")
     elseif d == dimension(u"J")
         return uconvert(unit, (v * scale.T0) * u"J")
     elseif d == dimension(u"K")

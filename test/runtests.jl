@@ -978,4 +978,119 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test neutral_state(gf, SVector(10.5, 0.0, 0.0)).n == 0.0
         @test isfinite(photo_attenuation(gf, SVector(12.0, 0.0, 0.0)))
     end
+
+    @testset "M2C: Chamberlain Partition, Empirical Fits, Presets, 4-Species & Spherical CIC" begin
+        # 1. Full Chamberlain (1963) partition function & KineticChamberlainProfile
+        lc = 5.0
+        zb_c, zs_c, ze_c = chamberlain_partition(lc, lc; include_satellite = true)
+        @test zs_c == 0.0
+        @test zb_c > 0.9 && ze_c > 0.0
+        @test isapprox(zb_c + zs_c + ze_c, 0.5 * (1.0 + Exosphere._gamma_p_3_2(lc)); rtol = 1.0e-14)
+        zb_ns, zs_ns, ze_ns = chamberlain_partition(2.0, lc; include_satellite = false)
+        @test zs_ns == 0.0 && zb_ns > 0.0 && ze_ns > 0.0
+        _, zs_s, _ = chamberlain_partition(2.0, lc; include_satellite = true)
+        @test zs_s > 0.0
+
+        # _erf_ad accuracy and ForwardDiff derivative check
+        @test abs(Exosphere._erf_ad(0.0)) == 0.0
+        @test isapprox(Exosphere._erf_ad(1.0), 0.8427007929497149; atol = 1.0e-13)
+        @test isapprox(Exosphere._erf_ad(2.5), 0.999593047982555; atol = 1.0e-13)
+        @test isapprox(ForwardDiff.derivative(Exosphere._erf_ad, 1.3), (2.0 / sqrt(π)) * exp(-1.3^2); rtol = 1.0e-12)
+        @test isapprox(ForwardDiff.derivative(Exosphere._erf_ad, 2.5), (2.0 / sqrt(π)) * exp(-2.5^2); rtol = 1.0e-12)
+
+        kch_raw = KineticChamberlainProfile(1.0e11, 1.0, 6.0; normalize_exobase = false)
+        kch_norm = KineticChamberlainProfile(1.0e11, 1.0, 6.0; normalize_exobase = true)
+        kch_nosat = KineticChamberlainProfile(1.0e11, 1.0, 6.0; include_satellite = false, normalize_exobase = true)
+        @test neutral_density(kch_norm, 1.0) ≈ 1.0e11
+        @test neutral_density(kch_norm, 2.0) < neutral_density(kch_norm, 1.0)
+        @test neutral_density(kch_nosat, 2.0) < neutral_density(kch_norm, 2.0)
+        @test neutral_density(kch_raw, 1.0) < 1.0e11
+        r_test = 1.6
+        d_kch = ForwardDiff.derivative(r -> neutral_density(kch_norm, r), r_test)
+        @test isfinite(d_kch) && d_kch < 0.0
+        @test isapprox(d_kch, -neutral_density(kch_norm, r_test) / local_scale_height(kch_norm, r_test); rtol = 1.0e-5)
+
+        # Jeans escape flux
+        phi_j1 = jeans_escape_flux(1.0e11, 2000.0, 5.0)
+        phi_j2 = jeans_escape_flux(1.0e11, 300.0, Exosphere.MP_SI, 5.0)
+        @test phi_j1 > 0.0 && phi_j2 > 0.0
+        @test isapprox(phi_j1, 1.0e11 * 2000.0 / (2 * sqrt(π)) * 6.0 * exp(-5.0); rtol = 1.0e-14)
+
+        # 2. Empirical fits (SI + UnitScale + ForwardDiff + ComputeExchange integration)
+        ls_hh = lindsay_stebbings_cx(:H_H)
+        ls_oo = lindsay_stebbings_cx(:O_O)
+        @test ls_hh(4.0e5) > ls_hh(1.0e6) > 0.0
+        @test ls_oo(1.0e5) > 0.0
+        @test isfinite(ForwardDiff.derivative(ls_hh, 4.0e5))
+
+        vor_o = voronov_ionization(:O)
+        vor_h = voronov_ionization(:H)
+        @test vor_o(1.0e5) > vor_o(1.0e4) > 0.0
+        @test vor_h(2.0e5) > 0.0
+        @test isfinite(ForwardDiff.derivative(vor_o, 1.5e5))
+
+        sn_oo = schunk_nagy_momentum_transfer(:O_O)
+        @test sn_oo(2000.0) > sn_oo(1000.0) > 0.0
+        @test isfinite(ForwardDiff.derivative(sn_oo, 1500.0))
+
+        sc_m = UnitScale(; length = 3.39e6, density = 1.0e6, velocity = 1.0e5, mass = 16 * Exosphere.U_SI)
+        ls_code = lindsay_stebbings_cx(:O_O; scale = sc_m)
+        vor_code = voronov_ionization(:O; scale = sc_m)
+        sn_code = schunk_nagy_momentum_transfer(:O_O; scale = sc_m)
+        @test ls_code(3.0) ≈ to_code_units(sc_m, ls_oo(3.0 * sc_m.v0), :cross_section)
+        @test vor_code(0.5) ≈ to_code_units(sc_m, vor_o(from_code_units(sc_m, 0.5, :temperature)), :rate_coefficient)
+        @test sn_code(0.5) ≈ to_code_units(sc_m, sn_oo(from_code_units(sc_m, 0.5, :temperature)), :rate_coefficient)
+
+        # 3. Planetary presets (SI & UnitScale code units)
+        for pfn in (mars_exosphere, venus_exosphere, earth_exosphere, comet_exosphere, ganymede_exosphere)
+            exo_si = pfn()
+            exo_cd = pfn(; scale = sc_m)
+            @test isbits(exo_si) && isbits(exo_cd)
+            @test exo_density(exo_si, 1.2 * exo_si.Rp) > 0.0
+            @test exo_density(exo_cd, 1.2 * exo_cd.Rp) > 0.0
+            @test isfinite(photo_attenuation(exo_cd, SVector(1.5 * exo_cd.Rp, 0.0, 0.0)))
+        end
+
+        # 4. Four-species NonResonantChargeExchange in couple_point! + SoA NeutralSourceBuffer
+        g4 = CartesianNeutralGrid((-2.0, -2.0, -2.0), (0.5, 0.5, 0.5), (9, 9, 9))
+        gf4 = GriddedNeutralField(g4, 2; masses = (16.0, 1.0), two_way = true)
+        fill!(gf4.n, 50.0)
+        fill!(gf4.u, SVector(0.1, 0.0, 0.0))
+        fill!(gf4.T, 0.02)
+        @test gf4.sources.dmom_x isa Array{Float64, 4}
+        ion_hp = PlasmaState(4.0, SVector(-2.5, 0.3, 0.0), 0.2, 1.0)
+        ch_nr = NonResonantChargeExchange(2.0e-3; E_defect = 0.02)
+        res4 = couple_point!(gf4, SVector(0.3, -0.4, 0.2), ch_nr, ion_hp; species = 1, product_neutral_species = 2)
+        @test res4.ion_loss.dn + res4.ion_gain.dn == 0.0
+        @test sum(@view gf4.sources.dn[:, :, :, 1]) ≈ -res4.ion_gain.dn
+        @test sum(@view gf4.sources.dn[:, :, :, 2]) ≈ -res4.ion_loss.dn
+        @test sum(gf4.sources.dmom) ≈ -(res4.ion_loss.dmom + res4.ion_gain.dmom)
+        @test sum(gf4.sources.dE) ≈ -(res4.ion_loss.dE + res4.ion_gain.dE) + (-res4.ion_loss.dn) * 0.02
+
+        # 5. SphericalNeutralGrid cell_volume & volume-weighted conservative CIC deposition
+        r_edg = collect(range(1.05, 2.95; length = 20))
+        dr = 0.1
+        r_lo_tot = r_edg[1] - 0.5 * dr
+        r_hi_tot = r_edg[end] + 0.5 * dr
+        v_exact = (4 * π / 3) * (r_hi_tot^3 - r_lo_tot^3)
+
+        sg1 = SphericalNeutralGrid(r_edg; ntheta = 1, nphi = 1)
+        @test sum(cell_volume(sg1, I) for I in CartesianIndices((length(r_edg),))) ≈ v_exact rtol = 1.0e-12
+        sg2 = SphericalNeutralGrid(r_edg; ntheta = 12, nphi = 1)
+        @test sum(cell_volume(sg2, I) for I in CartesianIndices((length(r_edg), 12))) ≈ v_exact rtol = 1.0e-12
+        sg3 = SphericalNeutralGrid(r_edg; ntheta = 10, nphi = 16)
+        @test sum(cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16))) ≈ v_exact rtol = 1.0e-12
+
+        gf_sv = GriddedNeutralField(sg3, 1; masses = (16.0,), two_way = true)
+        v_src = 0.25
+        src_test = MomentSource(-2.5, SVector(1.2, -0.8, 0.5), -3.7)
+        x_dep = SVector(1.43, 0.57, -0.31)
+        deposit_neutral_source!(gf_sv, x_dep, src_test, 1; source_volume = v_src)
+        dn_int = sum(gf_sv.sources.dn[I, 1] * cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16)))
+        dmom_int = sum(gf_sv.sources.dmom[I, 1] * cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16)))
+        dE_int = sum(gf_sv.sources.dE[I, 1] * cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16)))
+        @test dn_int ≈ v_src * src_test.dn rtol = 1.0e-12
+        @test dmom_int ≈ v_src * src_test.dmom rtol = 1.0e-12
+        @test dE_int ≈ v_src * src_test.dE rtol = 1.0e-12
+    end
 end

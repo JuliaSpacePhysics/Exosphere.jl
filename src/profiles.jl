@@ -194,6 +194,171 @@ end
     return (p.H > zero(FT) && r > zero(r)) ? (T(r) * T(r)) / p.H : zero(T)
 end
 
+# ------------------------------------------------------------------------------
+# Full Chamberlain (1963) Kinetic Exosphere Partition & Jeans Escape
+# ------------------------------------------------------------------------------
+
+@inline @muladd function _erf_ad(x::Real)
+    T = float(typeof(x))
+    ax = abs(x)
+    sgn = x < zero(T) ? -one(T) : one(T)
+    if ax <= T(2)
+        x2 = ax * ax
+        term = ax
+        acc = ax
+        @inbounds for k in 1:30
+            term *= -x2 / T(k)
+            acc += term / T(2 * k + 1)
+        end
+        return sgn * (T(2) / sqrt(T(π))) * acc
+    end
+    if ax >= T(10)
+        return sgn * one(T)
+    end
+    z2 = ax * ax
+    cf = zero(T)
+    for k in 28:-1:1
+        cf = (T(k) - T(0.5)) / (one(T) + T(k) / (z2 + cf))
+    end
+    erfc_val = (ax * exp(-z2) / sqrt(T(π))) / (z2 + cf)
+    return sgn * (one(T) - erfc_val)
+end
+
+# Regularized lower incomplete gamma P(3/2, x) = γ(3/2, x) / Γ(3/2)
+@inline @muladd function _gamma_p_3_2(x::Real)
+    T = float(typeof(x))
+    x <= zero(T) && return zero(T)
+    x >= T(100) && return one(T)
+    if x <= T(0.1)
+        # Cancellation-free series: P(3/2, x) = (4/(3√π)) x^{3/2} Σ_{k≥0} (-x)^k / (k! (k + 3/2))
+        sx = sqrt(x)
+        term = (T(2) / sqrt(T(π))) * x * sx
+        acc = term / T(1.5)
+        for k in 1:10
+            term *= -x / T(k)
+            acc += term / (T(k) + T(1.5))
+        end
+        return acc
+    end
+    sx = sqrt(x)
+    return _erf_ad(sx) - (T(2) / sqrt(T(π))) * sx * exp(-x)
+end
+
+"""
+    chamberlain_partition(lambda::Real, lambda_c::Real; include_satellite = true) -> (zeta_bal, zeta_sat, zeta_esc)
+
+Evaluate the exact Chamberlain (1963) kinetic velocity-space partition fractions at
+dimensionless gravitational potential ``\\lambda = G M m / (k_B T r)`` given exobase
+parameter ``\\lambda_c = G M m / (k_B T r_c)``:
+- `zeta_bal`: ballistic fraction
+- `zeta_sat`: trapped satellite-orbit fraction (`0` when `include_satellite = false`)
+- `zeta_esc`: escaping fraction (unidirectional outward hemisphere)
+"""
+@inline @muladd function chamberlain_partition(
+        lambda::Real, lambda_c::Real; include_satellite::Bool = true,
+    )
+    T = float(promote_type(typeof(lambda), typeof(lambda_c)))
+    lc = T(lambda_c)
+    lam = min(max(T(lambda), zero(T)), lc)
+    p_lam = _gamma_p_3_2(lam)
+    if lam < lc
+        psi1 = (lam * lam) / (lc + lam)
+        geo = (sqrt(lc * lc - lam * lam) / lc) * exp(-psi1)
+        p_diff = _gamma_p_3_2(max(lam - psi1, zero(T)))
+    else
+        geo = zero(T)
+        p_diff = zero(T)
+    end
+    zeta_bal = p_lam - geo * p_diff
+    zeta_sat = include_satellite ? (geo * p_diff) : zero(zeta_bal)
+    zeta_esc = T(0.5) * ((one(T) - p_lam) - geo * (one(T) - p_diff))
+    return (zeta_bal, zeta_sat, zeta_esc)
+end
+
+"""
+    KineticChamberlainProfile{FT<:AbstractFloat} <: AbstractNeutralProfile
+    KineticChamberlainProfile(n_c, r_c, lambda_c; include_satellite = true,
+                              normalize_exobase = false, center = (0.0, 0.0, 0.0), FT = Float64)
+
+Full Chamberlain (1963) kinetic exosphere density profile combining the barometric factor
+``\\exp(\\lambda - \\lambda_c)`` with the velocity-space partition function
+``\\zeta_{\\text{bal}} + \\zeta_{\\text{sat}} + \\zeta_{\\text{esc}}``, where
+``\\lambda(r) = \\lambda_c r_c / r`` (clamped for ``r \\le r_c``).
+
+When `normalize_exobase = true`, densities are scaled by ``1 / \\zeta(\\lambda_c, \\lambda_c)``
+so `neutral_density(p, r_c) == n_c`.
+"""
+struct KineticChamberlainProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
+    n_c::FT
+    r_c::FT
+    lambda_c::FT
+    include_satellite::Bool
+    norm_factor::FT
+    center::SVector{3, FT}
+end
+
+function KineticChamberlainProfile(
+        n_c::Real, r_c::Real, lambda_c::Real;
+        include_satellite::Bool = true,
+        normalize_exobase::Bool = false,
+        center::NTuple{3, Real} = (0.0, 0.0, 0.0),
+        FT::Type{<:AbstractFloat} = Float64,
+    )
+    (isfinite(n_c) && n_c >= 0) ||
+        throw(ArgumentError("KineticChamberlainProfile requires finite n_c >= 0"))
+    (isfinite(r_c) && r_c > 0) ||
+        throw(ArgumentError("KineticChamberlainProfile requires finite r_c > 0"))
+    (isfinite(lambda_c) && lambda_c > 0) ||
+        throw(ArgumentError("KineticChamberlainProfile requires finite lambda_c > 0"))
+    lc = FT(lambda_c)
+    zb, zs, ze = chamberlain_partition(lc, lc; include_satellite = include_satellite)
+    nf = normalize_exobase ? (zb + zs + ze) : one(FT)
+    c = SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3]))
+    return KineticChamberlainProfile{FT}(FT(n_c), FT(r_c), lc, include_satellite, nf, c)
+end
+
+@inline @muladd function neutral_density(p::KineticChamberlainProfile{FT}, r::Real) where {FT}
+    T = float(promote_type(FT, typeof(r)))
+    rf = r > p.r_c ? T(r) : T(p.r_c)
+    lam = p.lambda_c * (p.r_c / rf)
+    zb, zs, ze = chamberlain_partition(lam, p.lambda_c; include_satellite = p.include_satellite)
+    return T(p.n_c) * exp(lam - p.lambda_c) * ((zb + zs + ze) / p.norm_factor)
+end
+
+@inline function local_scale_height(p::KineticChamberlainProfile{FT}, r::Real) where {FT}
+    T = float(promote_type(FT, typeof(r)))
+    rf = T(r)
+    rf <= zero(T) && return zero(T)
+    eps_r = max(T(1.0e-5) * rf, T(1.0e-8) * p.r_c)
+    r_lo = max(rf - eps_r, T(1.0e-30))
+    r_hi = rf + eps_r
+    n_lo = neutral_density(p, r_lo)
+    n_hi = neutral_density(p, r_hi)
+    (n_lo <= zero(T) || n_hi <= zero(T)) && return zero(T)
+    dln = log(n_lo / n_hi)
+    return dln > zero(T) ? (r_hi - r_lo) / dln : zero(T)
+end
+
+"""
+    jeans_escape_flux(n_c::Real, v_th::Real, lambda_c::Real)
+    jeans_escape_flux(n_c::Real, T_c::Real, m::Real, lambda_c::Real; kB = KB_SI)
+
+Compute the classical Jeans thermal escape number flux at the exobase:
+``\\Phi_J = \\frac{n_c v_{\\text{th}}}{2\\sqrt{\\pi}} (1 + \\lambda_c) e^{-\\lambda_c}``,
+where ``v_{\\text{th}} = \\sqrt{2 k_B T_c / m}``.
+"""
+@inline @muladd function jeans_escape_flux(n_c::Real, v_th::Real, lambda_c::Real)
+    T = float(promote_type(typeof(n_c), typeof(v_th), typeof(lambda_c)))
+    return (T(n_c) * T(v_th)) / (T(2) * sqrt(T(π))) * (one(T) + T(lambda_c)) * exp(-T(lambda_c))
+end
+
+@inline @muladd function jeans_escape_flux(
+        n_c::Real, T_c::Real, m::Real, lambda_c::Real; kB::Real = KB_SI,
+    )
+    v_th = sqrt(2 * kB * T_c / m)
+    return jeans_escape_flux(n_c, v_th, lambda_c)
+end
+
 """
     ExosphereProfile{FT<:AbstractFloat}(n0, r0, inv_H, center, power)
 

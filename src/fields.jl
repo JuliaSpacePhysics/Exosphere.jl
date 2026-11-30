@@ -158,23 +158,106 @@ end
     return g.center + ri * (ct * g.e_polar + (st * cp) * g.e_phi0 + (st * sp) * g.e_phi90)
 end
 
+@inline function _spherical_r_bounds(g::SphericalNeutralGrid{FT}, ir::Int) where {FT}
+    nr = length(g.r)
+    @inbounds begin
+        r_lo = if ir == 1
+            max(zero(FT), g.r[1] - FT(0.5) * (g.r[2] - g.r[1]))
+        else
+            FT(0.5) * (g.r[ir - 1] + g.r[ir])
+        end
+        r_hi = if ir == nr
+            g.r[nr] + FT(0.5) * (g.r[nr] - g.r[nr - 1])
+        else
+            FT(0.5) * (g.r[ir] + g.r[ir + 1])
+        end
+    end
+    return (r_lo, r_hi)
+end
+
+@inline function cell_volume(g::SphericalNeutralGrid{FT}, idx::CartesianIndex{1}) where {FT}
+    r_lo, r_hi = _spherical_r_bounds(g, idx[1])
+    return (FT(4) * FT(π) / FT(3)) * (r_hi * r_hi * r_hi - r_lo * r_lo * r_lo)
+end
+
+@inline function cell_volume(g::SphericalNeutralGrid{FT}, idx::CartesianIndex{2}) where {FT}
+    r_lo, r_hi = _spherical_r_bounds(g, idx[1])
+    dth = FT(π) / FT(g.ntheta)
+    th_lo = FT(idx[2] - 1) * dth
+    th_hi = FT(idx[2]) * dth
+    dcos = cos(th_lo) - cos(th_hi)
+    return (FT(2) * FT(π) / FT(3)) * (r_hi * r_hi * r_hi - r_lo * r_lo * r_lo) * dcos
+end
+
+@inline function cell_volume(g::SphericalNeutralGrid{FT}, idx::CartesianIndex{3}) where {FT}
+    r_lo, r_hi = _spherical_r_bounds(g, idx[1])
+    dth = FT(π) / FT(g.ntheta)
+    dph = (FT(2) * FT(π)) / FT(g.nphi)
+    th_lo = FT(idx[2] - 1) * dth
+    th_hi = FT(idx[2]) * dth
+    dcos = cos(th_lo) - cos(th_hi)
+    return ((r_hi * r_hi * r_hi - r_lo * r_lo * r_lo) / FT(3)) * dcos * dph
+end
+
 # ------------------------------------------------------------------------------
-# Two-Way Feedback Buffers (Eulerian Moments & Kinetic Particles)
+# Two-Way Feedback Buffers (Scalar SoA Eulerian Moments & Kinetic Particles)
 # ------------------------------------------------------------------------------
+
+struct _SoAMomentumView{FT, N, AM <: AbstractArray{FT, N}} <: AbstractArray{SVector{3, FT}, N}
+    x::AM
+    y::AM
+    z::AM
+end
+
+Base.size(v::_SoAMomentumView) = size(v.x)
+Base.IndexStyle(::Type{<:_SoAMomentumView}) = IndexLinear()
+@inline function Base.getindex(v::_SoAMomentumView{FT}, i::Int) where {FT}
+    @inbounds return SVector{3, FT}(v.x[i], v.y[i], v.z[i])
+end
+@inline function Base.getindex(v::_SoAMomentumView{FT}, I::Vararg{Int}) where {FT}
+    @inbounds return SVector{3, FT}(v.x[I...], v.y[I...], v.z[I...])
+end
+@inline function Base.setindex!(v::_SoAMomentumView{FT}, val::SVector{3}, i::Int) where {FT}
+    @inbounds begin
+        v.x[i] = FT(val[1])
+        v.y[i] = FT(val[2])
+        v.z[i] = FT(val[3])
+    end
+    return val
+end
+@inline function Base.setindex!(v::_SoAMomentumView{FT}, val::SVector{3}, I::Vararg{Int}) where {FT}
+    @inbounds begin
+        v.x[I...] = FT(val[1])
+        v.y[I...] = FT(val[2])
+        v.z[I...] = FT(val[3])
+    end
+    return val
+end
 
 """
     NeutralSourceBuffer{AN, AM, AE}
     NeutralSourceBuffer(FT, dims, nspecies)
 
-Mutable Eulerian source-rate accumulator storing `(dn, dmom, dE)` over array shape
-`(dims..., nspecies)` for two-way charge–neutral coupling.
+Mutable Structure-of-Arrays (SoA) Eulerian source-rate accumulator storing scalar arrays
+`(dn, dmom_x, dmom_y, dmom_z, dE)` over shape `(dims..., nspecies)` for thread-safe
+and GPU atomic two-way charge–neutral coupling. Accessing `.dmom` returns a zero-allocation
+view of `SVector{3}` vectors for backwards compatibility.
 """
 struct NeutralSourceBuffer{
         AN <: AbstractArray, AM <: AbstractArray, AE <: AbstractArray,
     }
     dn::AN
-    dmom::AM
+    dmom_x::AM
+    dmom_y::AM
+    dmom_z::AM
     dE::AE
+end
+
+@inline function Base.getproperty(buf::NeutralSourceBuffer, sym::Symbol)
+    sym === :dmom && return _SoAMomentumView(
+        getfield(buf, :dmom_x), getfield(buf, :dmom_y), getfield(buf, :dmom_z),
+    )
+    return getfield(buf, sym)
 end
 
 function NeutralSourceBuffer(
@@ -183,9 +266,13 @@ function NeutralSourceBuffer(
     ns = Int(nspecies)
     shape = (dims..., ns)
     dn = zeros(FT, shape)
-    dmom = fill(SVector{3, FT}(zero(FT), zero(FT), zero(FT)), shape)
+    dmom_x = zeros(FT, shape)
+    dmom_y = zeros(FT, shape)
+    dmom_z = zeros(FT, shape)
     dE = zeros(FT, shape)
-    return NeutralSourceBuffer{typeof(dn), typeof(dmom), typeof(dE)}(dn, dmom, dE)
+    return NeutralSourceBuffer{typeof(dn), typeof(dmom_x), typeof(dE)}(
+        dn, dmom_x, dmom_y, dmom_z, dE,
+    )
 end
 
 """
@@ -195,7 +282,9 @@ Zero all accumulated Eulerian source arrays in place.
 """
 function reset_sources!(buf::NeutralSourceBuffer)
     fill!(buf.dn, zero(eltype(buf.dn)))
-    fill!(buf.dmom, zero(eltype(buf.dmom)))
+    fill!(buf.dmom_x, zero(eltype(buf.dmom_x)))
+    fill!(buf.dmom_y, zero(eltype(buf.dmom_y)))
+    fill!(buf.dmom_z, zero(eltype(buf.dmom_z)))
     fill!(buf.dE, zero(eltype(buf.dE)))
     return buf
 end
@@ -207,7 +296,9 @@ Accumulate `src` into `dst` in place (for multi-threaded per-thread source reduc
 """
 function merge_sources!(dst::NeutralSourceBuffer, src::NeutralSourceBuffer)
     dst.dn .+= src.dn
-    dst.dmom .+= src.dmom
+    dst.dmom_x .+= src.dmom_x
+    dst.dmom_y .+= src.dmom_y
+    dst.dmom_z .+= src.dmom_z
     dst.dE .+= src.dE
     return dst
 end
@@ -705,6 +796,16 @@ end
 # Two-Way Source & Particle Deposition on GriddedNeutralField
 # ------------------------------------------------------------------------------
 
+@inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val::FT) where {FT <: Base.IEEEFloat}
+    @inbounds Atomix.@atomic arr[lin] += val
+    return nothing
+end
+
+@inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val) where {FT}
+    @inbounds arr[lin] += FT(val)
+    return nothing
+end
+
 @inline function _add_cell_source!(
         buf::NeutralSourceBuffer, idx, s::Int, w::Real, src::MomentSource,
     )
@@ -712,13 +813,18 @@ end
         throw(BoundsError(buf.dn, (idx, s)))
     FT = eltype(buf.dn)
     wf = FT(w)
-    @inbounds begin
-        buf.dn[idx, s] += wf * FT(src.dn)
-        buf.dmom[idx, s] += wf * SVector{3, FT}(FT(src.dmom[1]), FT(src.dmom[2]), FT(src.dmom[3]))
-        buf.dE[idx, s] += wf * FT(src.dE)
-    end
+    lin = @inbounds LinearIndices(buf.dn)[idx, s]
+    _atomic_add_linear!(buf.dn, lin, wf * FT(src.dn))
+    _atomic_add_linear!(buf.dmom_x, lin, wf * FT(src.dmom[1]))
+    _atomic_add_linear!(buf.dmom_y, lin, wf * FT(src.dmom[2]))
+    _atomic_add_linear!(buf.dmom_z, lin, wf * FT(src.dmom[3]))
+    _atomic_add_linear!(buf.dE, lin, wf * FT(src.dE))
     return nothing
 end
+
+@inline _cic_weight(w, ::AbstractNeutralGrid, ::CartesianIndex, ::Nothing) = w
+@inline _cic_weight(w, g::AbstractNeutralGrid, idx::CartesianIndex, src_vol::Real) =
+    w * (src_vol / cell_volume(g, idx))
 
 @inline function _deposit_neutral_source!(
         ::TwoWayCoupling,
@@ -726,43 +832,48 @@ end
         idx::CartesianIndex,
         src::MomentSource,
         species::Integer,
+        source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
     buf === nothing && return nothing
-    _add_cell_source!(buf, idx, Int(species), 1, src)
+    w = _cic_weight(1, f.grid, idx, source_volume)
+    _add_cell_source!(buf, idx, Int(species), w, src)
     return nothing
 end
 
 @inline function _deposit_cic!(
         buf::NeutralSourceBuffer, g::CartesianNeutralGrid{1, FT}, x::SVector{3},
-        src::MomentSource, s::Int,
+        src::MomentSource, s::Int, source_volume::Union{Nothing, Real} = nothing,
     ) where {FT}
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok1 || return nothing
-    _add_cell_source!(buf, CartesianIndex(i0), s, one(w1) - w1, src)
-    _add_cell_source!(buf, CartesianIndex(i1), s, w1, src)
+    c0, c1 = CartesianIndex(i0), CartesianIndex(i1)
+    _add_cell_source!(buf, c0, s, _cic_weight(one(w1) - w1, g, c0, source_volume), src)
+    _add_cell_source!(buf, c1, s, _cic_weight(w1, g, c1, source_volume), src)
     return nothing
 end
 
 @inline function _deposit_cic!(
         buf::NeutralSourceBuffer, g::CartesianNeutralGrid{2, FT}, x::SVector{3},
-        src::MomentSource, s::Int,
+        src::MomentSource, s::Int, source_volume::Union{Nothing, Real} = nothing,
     ) where {FT}
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
     (ok1 && ok2) || return nothing
     a1 = one(w1) - w1
     a2 = one(w2) - w2
-    _add_cell_source!(buf, CartesianIndex(i0, j0), s, a1 * a2, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j0), s, w1 * a2, src)
-    _add_cell_source!(buf, CartesianIndex(i0, j1), s, a1 * w2, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j1), s, w1 * w2, src)
+    c00, c10 = CartesianIndex(i0, j0), CartesianIndex(i1, j0)
+    c01, c11 = CartesianIndex(i0, j1), CartesianIndex(i1, j1)
+    _add_cell_source!(buf, c00, s, _cic_weight(a1 * a2, g, c00, source_volume), src)
+    _add_cell_source!(buf, c10, s, _cic_weight(w1 * a2, g, c10, source_volume), src)
+    _add_cell_source!(buf, c01, s, _cic_weight(a1 * w2, g, c01, source_volume), src)
+    _add_cell_source!(buf, c11, s, _cic_weight(w1 * w2, g, c11, source_volume), src)
     return nothing
 end
 
 @inline function _deposit_cic!(
         buf::NeutralSourceBuffer, g::CartesianNeutralGrid{3, FT}, x::SVector{3},
-        src::MomentSource, s::Int,
+        src::MomentSource, s::Int, source_volume::Union{Nothing, Real} = nothing,
     ) where {FT}
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
@@ -771,20 +882,16 @@ end
     a1 = one(w1) - w1
     a2 = one(w2) - w2
     a3 = one(w3) - w3
-    _add_cell_source!(buf, CartesianIndex(i0, j0, k0), s, a1 * a2 * a3, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j0, k0), s, w1 * a2 * a3, src)
-    _add_cell_source!(buf, CartesianIndex(i0, j1, k0), s, a1 * w2 * a3, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j1, k0), s, w1 * w2 * a3, src)
-    _add_cell_source!(buf, CartesianIndex(i0, j0, k1), s, a1 * a2 * w3, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j0, k1), s, w1 * a2 * w3, src)
-    _add_cell_source!(buf, CartesianIndex(i0, j1, k1), s, a1 * w2 * w3, src)
-    _add_cell_source!(buf, CartesianIndex(i1, j1, k1), s, w1 * w2 * w3, src)
+    for (dk, wk) in ((0, a3), (1, w3)), (dj, wj) in ((0, a2), (1, w2)), (di, wi) in ((0, a1), (1, w1))
+        ci = CartesianIndex(di == 0 ? i0 : i1, dj == 0 ? j0 : j1, dk == 0 ? k0 : k1)
+        _add_cell_source!(buf, ci, s, _cic_weight(wi * wj * wk, g, ci, source_volume), src)
+    end
     return nothing
 end
 
 @inline function _deposit_cic!(
         buf::NeutralSourceBuffer, g::SphericalNeutralGrid{FT}, x::SVector{3},
-        src::MomentSource, s::Int,
+        src::MomentSource, s::Int, source_volume::Union{Nothing, Real} = nothing,
     ) where {FT}
     r, th, ph = _spherical_coords(g, x)
     @inbounds (r < g.r[1] || r > g.r[end]) && return nothing
@@ -792,8 +899,9 @@ end
     @inbounds wr = (r - g.r[ir]) / (g.r[ir + 1] - g.r[ir])
     ar = one(wr) - wr
     if g.ntheta == 1
-        _add_cell_source!(buf, CartesianIndex(ir), s, ar, src)
-        _add_cell_source!(buf, CartesianIndex(ir + 1), s, wr, src)
+        c0, c1 = CartesianIndex(ir), CartesianIndex(ir + 1)
+        _add_cell_source!(buf, c0, s, _cic_weight(ar, g, c0, source_volume), src)
+        _add_cell_source!(buf, c1, s, _cic_weight(wr, g, c1, source_volume), src)
         return nothing
     end
     dth = FT(π) / FT(g.ntheta)
@@ -804,10 +912,10 @@ end
     wt = sthc - oftype(sthc, it0)
     at = one(wt) - wt
     if g.nphi == 1
-        _add_cell_source!(buf, CartesianIndex(ir, it0), s, ar * at, src)
-        _add_cell_source!(buf, CartesianIndex(ir + 1, it0), s, wr * at, src)
-        _add_cell_source!(buf, CartesianIndex(ir, it1), s, ar * wt, src)
-        _add_cell_source!(buf, CartesianIndex(ir + 1, it1), s, wr * wt, src)
+        for (dt, wth) in ((0, at), (1, wt)), (dr, wra) in ((0, ar), (1, wr))
+            ci = CartesianIndex(ir + dr, dt == 0 ? it0 : it1)
+            _add_cell_source!(buf, ci, s, _cic_weight(wra * wth, g, ci, source_volume), src)
+        end
         return nothing
     end
     dph = (FT(2) * FT(π)) / FT(g.nphi)
@@ -817,14 +925,10 @@ end
     ap = one(wp) - wp
     ip0 = mod1(ip0_raw, g.nphi)
     ip1 = mod1(ip0_raw + 1, g.nphi)
-    _add_cell_source!(buf, CartesianIndex(ir, it0, ip0), s, ar * at * ap, src)
-    _add_cell_source!(buf, CartesianIndex(ir + 1, it0, ip0), s, wr * at * ap, src)
-    _add_cell_source!(buf, CartesianIndex(ir, it1, ip0), s, ar * wt * ap, src)
-    _add_cell_source!(buf, CartesianIndex(ir + 1, it1, ip0), s, wr * wt * ap, src)
-    _add_cell_source!(buf, CartesianIndex(ir, it0, ip1), s, ar * at * wp, src)
-    _add_cell_source!(buf, CartesianIndex(ir + 1, it0, ip1), s, wr * at * wp, src)
-    _add_cell_source!(buf, CartesianIndex(ir, it1, ip1), s, ar * wt * wp, src)
-    _add_cell_source!(buf, CartesianIndex(ir + 1, it1, ip1), s, wr * wt * wp, src)
+    for (dp, wph) in ((0, ap), (1, wp)), (dt, wth) in ((0, at), (1, wt)), (dr, wra) in ((0, ar), (1, wr))
+        ci = CartesianIndex(ir + dr, dt == 0 ? it0 : it1, dp == 0 ? ip0 : ip1)
+        _add_cell_source!(buf, ci, s, _cic_weight(wra * wth * wph, g, ci, source_volume), src)
+    end
     return nothing
 end
 
@@ -834,10 +938,11 @@ end
         x::AbstractVector{<:Real},
         src::MomentSource,
         species::Integer,
+        source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
     buf === nothing && return nothing
-    _deposit_cic!(buf, f.grid, _as_svec3(x), src, Int(species))
+    _deposit_cic!(buf, f.grid, _as_svec3(x), src, Int(species), source_volume)
     return nothing
 end
 

@@ -8,6 +8,7 @@ and adaptive dual-cell box quadrature.
 """
 module Exosphere
 
+using Atomix: Atomix
 using LinearAlgebra: cross, norm
 using MuladdMacro: @muladd
 using PrecompileTools: @compile_workload, @setup_workload
@@ -26,6 +27,7 @@ include("sources.jl")
 include("interactions.jl")
 include("fields.jl")
 include("quadrature.jl")
+include("presets.jl")
 
 # Core interfaces, traits, states & scaling
 export AbstractNeutralModel, AbstractNeutralProfile, AbstractNeutralVDF
@@ -45,6 +47,7 @@ export pdf, thermal_speed, vdf_temperature, temperature_perp_para
 
 # Profiles, kinematics & populations
 export ExponentialProfile, PowerLawProfile, ChamberlainProfile
+export KineticChamberlainProfile, chamberlain_partition, jeans_escape_flux
 export ExosphereProfile, exosphere_profile, neutral_density, local_scale_height
 export DayNightProfile, PlumeProfile, CompositeProfile
 export TabulatedRadialProfile, TimeDependentProfile
@@ -67,6 +70,10 @@ export Photoionization, ElectronImpactIonization
 export ResonantChargeExchange, NonResonantChargeExchange, NonResonantExchange
 export ElasticCollision, Recombination
 export compute_exchange, compute_nonresonant_exchange, couple_point!
+export LindsayStebbingsCX, lindsay_stebbings_cx
+export VoronovIonization, voronov_ionization
+export SchunkNagyMomentumTransfer, schunk_nagy_momentum_transfer
+export mars_exosphere, venus_exosphere, earth_exosphere, comet_exosphere, ganymede_exosphere
 export collision_probability, particle_charge_exchange_rate
 export photoionization_creation_weight, charge_exchange_collision, sputtering_flux
 
