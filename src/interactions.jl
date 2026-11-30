@@ -497,9 +497,9 @@ function lindsay_stebbings_cx(
     elseif pair === :O_O
         (3.16, 0.34, 85.0, 16.0 * U_SI)
     elseif pair === :He_He
-        (2.50, 0.30, 90.0, 4.0 * U_SI)
+        (2.5, 0.3, 90.0, 4.0 * U_SI)
     elseif pair === :H_O
-        (2.00, 0.25, 100.0, 1.0 * U_SI)
+        (2.0, 0.25, 100.0, 1.0 * U_SI)
     else
         throw(ArgumentError("lindsay_stebbings_cx: unknown pair :$pair (expected :H_H, :O_O, :He_He, :H_O)"))
     end
@@ -564,15 +564,15 @@ function voronov_ionization(
     params = if species === :H
         (2.91e-8, 0.0, 13.6, 0.232, 0.39)
     elseif species === :He
-        (1.75e-8, 0.0, 24.6, 0.180, 0.35)
+        (1.75e-8, 0.0, 24.6, 0.18, 0.35)
     elseif species === :O
         (3.59e-8, 0.073, 13.6, 0.34, 0.24)
     elseif species === :N
         (4.82e-8, 0.065, 14.5, 0.42, 0.24)
     elseif species === :CO2
-        (7.70e-8, 0.0, 13.8, 0.29, 0.30)
+        (7.7e-8, 0.0, 13.8, 0.29, 0.3)
     elseif species === :H2O
-        (6.40e-8, 0.0, 12.6, 0.30, 0.30)
+        (6.4e-8, 0.0, 12.6, 0.3, 0.3)
     else
         throw(ArgumentError("voronov_ionization: unknown species :$species"))
     end
