@@ -252,7 +252,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         # Chapman function branches (y < 8, 8 <= y < 100, y >= 100 for dayside & nightside)
         @test chapman_function(20.0, 0.7) > 1.0
         @test 0.0 < chapman_function(200.0, 1.0) < 2.0
-        @test chapman_function(25000.0, 1.0) == 0.0
+        @test chapman_function(25000.0, 1.0) ≈ 1.0
         @test chapman_function(20.0, -0.1) > 1.0
         @test chapman_function(200.0, -0.9) > 0.0
         @test chapman_function(25000.0, -0.95) == 0.0
@@ -960,5 +960,22 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test _alloc_neutral_state(exo_tup, x_day, 1) == 0
         @test _alloc_couple_point!(exo_tup, x_day, ch_pair, ion, 1) == 0
         @test _alloc_integrate_box!(sumN, sumNA, exo_tup, x_day, SVector(0.2, 0.2, 0.2), 0, 1.0) == 0
+
+        # M1A regressions: large-r/H Chapman dayside, planetary shadow, offset center, GriddedNeutralField OpticalDepth
+        @test chapman_function(2.0e5, 1.0) ≈ 1.0
+        @test photo_attenuation(exo_ch, SVector(-1.5, 0.0, 0.0)) ≈ od_ch.min_production
+        exo_off = ExosphereModel(
+            pop1;
+            planet_radius = 1.0,
+            center = (5.0, 0.0, 0.0),
+            optical_depth = OpticalDepth(; cross_sections = (0.05,), chapman = true),
+        )
+        @test photo_attenuation(exo_off, SVector(3.5, 0.0, 0.0)) ≈ od_ch.min_production
+        @test photo_attenuation(exo_off, SVector(6.5, 0.0, 0.0)) > 0.5
+        sg = SphericalNeutralGrid(collect(1.0:0.5:3.0); ntheta = 4, nphi = 4, center = (10.0, 0.0, 0.0))
+        gf = GriddedNeutralField(sg, 1; attenuation = OpticalDepth(; cross_sections = (0.05,)), planet_radius = 1.0)
+        gf.n .= 1.0
+        @test neutral_state(gf, SVector(10.5, 0.0, 0.0)).n == 0.0
+        @test isfinite(photo_attenuation(gf, SVector(12.0, 0.0, 0.0)))
     end
 end

@@ -1079,7 +1079,7 @@ Smith & Smith (1972) Chapman grazing-incidence function for a curved atmosphere 
         y < T(8) && return (sqrt_pi * s) *
             (T(1.0606963) + T(0.5564383) * y) / (T(1.0619896) + y * (T(1.7245609) + y))
         y < T(100) && return (sqrt_pi * s) * T(0.56498823) / (T(0.6651874) + y)
-        return zero(T)
+        return inv(c)
     end
     one_m_c2 = one(T) - c * c
     sinSZA = one_m_c2 > zero(T) ? sqrt(one_m_c2) : zero(T)
@@ -1118,30 +1118,94 @@ end
     return _ray_attenuation(exo, rod, x, t)
 end
 
+@inline @muladd function _chapman_tau_comp(
+        comp, od::OpticalDepth, Rp, inv_Rp, rf, inv_r, cosSZA, idx::Int,
+    )
+    @inbounds σ = od.sigma[idx]
+    T = float(promote_type(typeof(σ), typeof(rf)))
+    σ <= zero(σ) && return zero(T)
+    h = _scale_height_comp(comp, od, rf, idx)
+    h <= zero(h) && return zero(T)
+    n = _component_density(comp, Rp, inv_Rp, rf, inv_r)
+    τv = T(n * σ * h)
+    τv <= zero(τv) && return zero(T)
+    ch = chapman_function(rf / h, cosSZA)
+    return ch > zero(ch) ? τv * ch : zero(T)
+end
+
+@inline function _sum_chapman_tau(
+        comps::Tuple{C}, od::OpticalDepth, Rp, inv_Rp, rf, inv_r, cosSZA, idx::Int,
+    ) where {C}
+    return _chapman_tau_comp(comps[1], od, Rp, inv_Rp, rf, inv_r, cosSZA, idx)
+end
+
+@inline function _sum_chapman_tau(
+        comps::Tuple{C, Vararg}, od::OpticalDepth, Rp, inv_Rp, rf, inv_r, cosSZA, idx::Int,
+    ) where {C}
+    return _sum_chapman_tau((comps[1],), od, Rp, inv_Rp, rf, inv_r, cosSZA, idx) +
+        _sum_chapman_tau(Base.tail(comps), od, Rp, inv_Rp, rf, inv_r, cosSZA, idx + 1)
+end
+
+@inline function _chapman_optical_depth(
+        exo::ExosphereModel{FT, <:Tuple}, od::OpticalDepth, rf::Real, cosSZA::Real,
+    ) where {FT}
+    T = float(promote_type(FT, typeof(rf)))
+    rf < exo.Rp && return zero(T)
+    r_f = T(rf)
+    inv_r = r_f > zero(T) ? inv(r_f) : zero(T)
+    return _sum_chapman_tau(exo.comps, od, exo.Rp, exo.inv_Rp, r_f, inv_r, cosSZA, 1)
+end
+
+@inline function _chapman_optical_depth(
+        exo::ExosphereModel{FT, <:AbstractVector}, od::OpticalDepth, rf::Real, cosSZA::Real,
+    ) where {FT}
+    T = float(promote_type(FT, typeof(rf)))
+    rf < exo.Rp && return zero(T)
+    r_f = T(rf)
+    inv_r = r_f > zero(T) ? inv(r_f) : zero(T)
+    tot = zero(T)
+    @inbounds for idx in eachindex(exo.comps)
+        tot += _chapman_tau_comp(exo.comps[idx], od, exo.Rp, exo.inv_Rp, r_f, inv_r, cosSZA, idx)
+    end
+    return tot
+end
+
 @inline @muladd function _photo_attenuation_dispatch(
         exo::ExosphereModel{FT}, od::OpticalDepth, x::SVector{3}, r::Real, t,
     ) where {FT}
     T = float(promote_type(FT, eltype(x), typeof(r)))
-    rf = T(r)
+    d = _relative_pos(exo.center, x)
+    rf = iszero(exo.center) ? T(r) : _safe_norm(d)
     rs = max(rf, T(1.0e-3) * max(T(exo.Rp), T(1.0e-30)))
-    proj = x[1] * od.dir[1] + x[2] * od.dir[2] + x[3] * od.dir[3]
+    proj = d[1] * od.dir[1] + d[2] * od.dir[2] + d[3] * od.dir[3]
     cosSZA = proj / rs
     mu = max(cosSZA, T(od.cos_sza_floor))
+    if proj <= zero(proj)
+        p2 = max(rf * rf - proj * proj, zero(rf))
+        p2 <= T(exo.Rp) * T(exo.Rp) && return T(od.min_production)
+    end
     if od.chapman
-        c = od.chapman_component > 0 ? od.chapman_component : 1
-        τv = _vertical_optical_depth(exo, od, rf, c)
-        τv > od.chapman_tau_max &&
-            return T(od.min_production) * max(mu, T(od.min_production))
-        h = _scale_height_at(exo.comps, od, rf, c)
-        h <= zero(h) && return T(od.min_production)
-        ch = chapman_function(rf / h, cosSZA)
-        ch <= zero(ch) && return T(od.min_production) * max(mu, T(od.min_production))
-        return max(exp(-τv * ch), T(od.min_production))
+        if od.chapman_component > 0
+            c = od.chapman_component
+            τv = _vertical_optical_depth(exo, od, rf, c)
+            τv > od.chapman_tau_max &&
+                return T(od.min_production) * max(mu, T(od.min_production))
+            h = _scale_height_at(exo.comps, od, rf, c)
+            h <= zero(h) && return T(od.min_production)
+            ch = chapman_function(rf / h, cosSZA)
+            ch <= zero(ch) && return T(od.min_production) * max(mu, T(od.min_production))
+            return max(exp(-τv * ch), T(od.min_production))
+        else
+            τv_tot = _vertical_optical_depth(exo, od, rf, 0)
+            τv_tot > od.chapman_tau_max &&
+                return T(od.min_production) * max(mu, T(od.min_production))
+            τ_ch = _chapman_optical_depth(exo, od, rf, cosSZA)
+            return max(exp(-τ_ch), T(od.min_production))
+        end
     end
     τ = if proj <= zero(proj)
         p2 = max(rf * rf - proj * proj, zero(rf))
         p = iszero(p2) ? zero(rf) : sqrt(p2)
-        p <= exo.Rp && return T(od.min_production)
         max(_grazing_optical_depth(exo, od, p), T(od.tau_floor))
     else
         max(_vertical_optical_depth(exo, od, rf, 0), T(od.tau_floor)) / mu
@@ -1167,7 +1231,8 @@ end
         exo::ExosphereModel, x::AbstractVector{<:Real}; t = nothing,
     )
     xv = _as_svec3(x)
-    return _photo_attenuation_dispatch(exo, exo.attenuation, xv, _safe_norm(xv), t)
+    d = _relative_pos(exo.center, xv)
+    return _photo_attenuation_dispatch(exo, exo.attenuation, xv, _safe_norm(d), t)
 end
 
 @inline function photo_attenuation(

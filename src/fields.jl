@@ -603,13 +603,25 @@ end
     end
 end
 
+@inline _grid_center(g::SphericalNeutralGrid) = g.center
+@inline _grid_center(::CartesianNeutralGrid{D, FT}) where {D, FT} = zero(SVector{3, FT})
+@inline _grid_radius(g::SphericalNeutralGrid, xv::SVector{3}) = _safe_norm(_relative_pos(g.center, xv))
+@inline _grid_radius(::CartesianNeutralGrid, xv::SVector{3}) = _safe_norm(xv)
+@inline _grid_smax(g::SphericalNeutralGrid{FT}) where {FT} = isempty(g.r) ? FT(10) : FT(g.r[end])
+@inline function _grid_smax(g::CartesianNeutralGrid{D, FT}) where {D, FT}
+    sx = g.dims[1] / g.inv_dx[1]
+    sy = D >= 2 ? g.dims[2] / g.inv_dx[2] : zero(FT)
+    sz = D >= 3 ? g.dims[3] / g.inv_dx[3] : zero(FT)
+    return sqrt(sx * sx + sy * sy + sz * sz)
+end
+
 @inline function neutral_state(
         f::GriddedNeutralField, x::AbstractVector{<:Real};
         t = nothing, species::Integer = 1, kB::Number = 1,
     )
     xv = _as_svec3(x)
     st = _interp_state(f, xv, t, Int(species), kB)
-    if f.Rp > zero(f.Rp) && _safe_norm(xv) < f.Rp
+    if f.Rp > zero(f.Rp) && _grid_radius(f.grid, xv) < f.Rp
         return NeutralState(zero(st.n), st.u, st.T)
     end
     return st
@@ -665,6 +677,17 @@ end
     shadow_factor(sc, x)
 @inline _field_attenuation(f::GriddedNeutralField, rod::RayOpticalDepth, x::SVector{3}, t) =
     _ray_attenuation(f, rod, x, t)
+@inline function _field_attenuation(f::GriddedNeutralField{G, AN, AU, AT, M, Src, PB, Atten, BG, FT}, od::OpticalDepth, x::SVector{3}, t) where {G, AN, AU, AT, M, Src, PB, Atten, BG, FT}
+    if f.background isa ExosphereModel
+        r_bg = _safe_norm(_relative_pos(f.background.center, x))
+        return _photo_attenuation_dispatch(f.background, od, x, r_bg, t)
+    end
+    rod = RayOpticalDepth{FT, typeof(od.sigma), 16}(
+        od.sigma, od.dir, _grid_smax(f.grid), f.Rp, _grid_center(f.grid),
+        FT(od.min_production), FT(od.tau_cutoff),
+    )
+    return _ray_attenuation(f, rod, x, t)
+end
 
 @inline function photo_attenuation(
         f::GriddedNeutralField, x::AbstractVector{<:Real}; t = nothing,
@@ -685,6 +708,8 @@ end
 @inline function _add_cell_source!(
         buf::NeutralSourceBuffer, idx, s::Int, w::Real, src::MomentSource,
     )
+    1 <= s <= size(buf.dn, ndims(buf.dn)) ||
+        throw(BoundsError(buf.dn, (idx, s)))
     FT = eltype(buf.dn)
     wf = FT(w)
     @inbounds begin
