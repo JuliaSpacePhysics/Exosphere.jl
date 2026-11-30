@@ -60,6 +60,9 @@ temperature_perp_para
 ExponentialProfile
 PowerLawProfile
 ChamberlainProfile
+KineticChamberlainProfile
+chamberlain_partition
+jeans_escape_flux
 ExosphereProfile
 exosphere_profile
 neutral_density
@@ -116,6 +119,12 @@ Recombination
 compute_exchange
 compute_nonresonant_exchange
 couple_point!
+LindsayStebbingsCX
+lindsay_stebbings_cx
+VoronovIonization
+voronov_ionization
+SchunkNagyMomentumTransfer
+schunk_nagy_momentum_transfer
 collision_probability
 particle_charge_exchange_rate
 photoionization_creation_weight
@@ -142,6 +151,16 @@ sample_to_grid!
 
 ```@docs
 integrate_exosphere_box!
+```
+
+## Planetary & Cometary Presets
+
+```@docs
+mars_exosphere
+venus_exosphere
+earth_exosphere
+comet_exosphere
+ganymede_exosphere
 ```
 
 ## Public Constants & Low-Level Hooks
