@@ -18,10 +18,10 @@ DocMeta.setdocmeta!(
 makedocs(;
     modules = [Exosphere],
     authors = "Hongyang Zhou <hyzhou@umich.edu> and contributors",
-    repo = Remotes.GitHub("henry2004y", "Exosphere.jl"),
+    repo = Remotes.GitHub("JuliaSpacePhysics", "Exosphere.jl"),
     sitename = "Exosphere.jl",
     format = DocumenterVitepress.MarkdownVitepress(;
-        repo = "github.com/henry2004y/Exosphere.jl",
+        repo = "github.com/JuliaSpacePhysics/Exosphere.jl",
         devbranch = "main",
         devurl = "dev",
         build_vitepress = get(ENV, "BUILD_VITEPRESS", "true") == "true",
@@ -41,7 +41,7 @@ makedocs(;
 )
 
 DocumenterVitepress.deploydocs(;
-    repo = "github.com/henry2004y/Exosphere.jl",
+    repo = "github.com/JuliaSpacePhysics/Exosphere.jl",
     target = joinpath(@__DIR__, "build"),
     branch = "gh-pages",
     devbranch = "main",
