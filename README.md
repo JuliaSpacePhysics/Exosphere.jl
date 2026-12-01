@@ -1,9 +1,9 @@
 # Exosphere.jl
 
-[![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://henry2004y.github.io/Exosphere.jl/stable)
-[![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://henry2004y.github.io/Exosphere.jl/dev)
-[![CI](https://github.com/henry2004y/Exosphere.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/henry2004y/Exosphere.jl/actions/workflows/CI.yml?query=branch%3Amain)
-[![Coverage](https://codecov.io/gh/henry2004y/Exosphere.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/henry2004y/Exosphere.jl)
+[![Stable](https://img.shields.io/badge/docs-stable-blue.svg)](https://juliaspacephysics.github.io/Exosphere.jl/stable)
+[![Dev](https://img.shields.io/badge/docs-dev-blue.svg)](https://juliaspacephysics.github.io/Exosphere.jl/dev)
+[![CI](https://github.com/JuliaSpacePhysics/Exosphere.jl/actions/workflows/CI.yml/badge.svg?branch=main)](https://github.com/JuliaSpacePhysics/Exosphere.jl/actions/workflows/CI.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/JuliaSpacePhysics/Exosphere.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaSpacePhysics/Exosphere.jl)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

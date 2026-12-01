@@ -74,7 +74,7 @@ println("2D straddle area = ", round(area_2d; sigdigits = 4),
 ## Planetary Exosphere EUV Example
 
 The standalone script
-[`examples/planetary_exosphere_euv.jl`](https://github.com/henry2004y/Exosphere.jl/blob/main/examples/planetary_exosphere_euv.jl)
+[`examples/planetary_exosphere_euv.jl`](https://github.com/JuliaSpacePhysics/Exosphere.jl/blob/main/examples/planetary_exosphere_euv.jl)
 visualizes a 3-component Mars-like exosphere (`O` exponential, `H` power-law, `He`
 Chamberlain) with Chapman EUV attenuation (`solar_dir = (+1, 0, 0)`):
 
@@ -88,7 +88,7 @@ julia --project=/path/to/env-with-CairoMakie examples/planetary_exosphere_euv.jl
 
 ## Performance Benchmarks
 
-The [`benchmark/benchmarks.jl`](https://github.com/henry2004y/Exosphere.jl/blob/main/benchmark/benchmarks.jl)
+The [`benchmark/benchmarks.jl`](https://github.com/JuliaSpacePhysics/Exosphere.jl/blob/main/benchmark/benchmarks.jl)
 suite tracks profile evaluations, shadow/optical-depth/Chapman attenuation, batched
 photoionization, and 2D/3D adaptive box quadrature using `BenchmarkTools.jl` and
 `AirspeedVelocity.jl`:
