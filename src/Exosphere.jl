@@ -8,7 +8,6 @@ and adaptive dual-cell box quadrature.
 """
 module Exosphere
 
-using Atomix: Atomix
 using LinearAlgebra: cross, norm
 using MuladdMacro: @muladd
 using PrecompileTools: @compile_workload, @setup_workload

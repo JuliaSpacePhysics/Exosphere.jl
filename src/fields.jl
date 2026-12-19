@@ -796,9 +796,21 @@ end
 # Two-Way Source & Particle Deposition on GriddedNeutralField
 # ------------------------------------------------------------------------------
 
-@inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val::FT) where {FT <: Base.IEEEFloat}
-    @inbounds Atomix.@atomic arr[lin] += val
-    return nothing
+for (FT, UT) in ((Float64, UInt64), (Float32, UInt32), (Float16, UInt16))
+    @eval @inline function _atomic_add_linear!(arr::Array{$FT}, lin::Int, val::$FT)
+        GC.@preserve arr begin
+            ptr = Ptr{$UT}(pointer(arr, lin))
+            old_u = Core.Intrinsics.atomic_pointerref(ptr, :monotonic)
+            while true
+                new_u = reinterpret($UT, reinterpret($FT, old_u) + val)
+                old_u, ok = Core.Intrinsics.atomic_pointerreplace(
+                    ptr, old_u, new_u, :monotonic, :monotonic,
+                )
+                ok && break
+            end
+        end
+        return nothing
+    end
 end
 
 @inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val) where {FT}

@@ -1097,4 +1097,30 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test dmom_int ≈ v_src * src_test.dmom rtol = 1.0e-12
         @test dE_int ≈ v_src * src_test.dE rtol = 1.0e-12
     end
+
+    @testset "Zero-dep CPU atomic add & ExosphereAtomixExt" begin
+        # Before loading Atomix, CPU Array uses Core.Intrinsics.atomic_pointerreplace
+        @test Base.get_extension(Exosphere, :ExosphereAtomixExt) === nothing
+        a64 = zeros(Float64, 4)
+        a32 = zeros(Float32, 4)
+        Exosphere._atomic_add_linear!(a64, 2, 1.5)
+        Exosphere._atomic_add_linear!(a32, 2, 1.5f0)
+        @test (@allocated Exosphere._atomic_add_linear!(a64, 2, 2.25)) == 0
+        @test (@allocated Exosphere._atomic_add_linear!(a32, 2, 2.25f0)) == 0
+        @test a64[2] == 3.75
+        @test a32[2] == 3.75f0
+
+        a_thr = zeros(Float64, 1)
+        Threads.@threads for _ in 1:1000
+            Exosphere._atomic_add_linear!(a_thr, 1, 1.0)
+        end
+        @test a_thr[1] == 1000.0
+
+        # Loading Atomix activates ExosphereAtomixExt for generic AbstractArrays
+        @eval using Atomix: Atomix
+        @test Base.get_extension(Exosphere, :ExosphereAtomixExt) !== nothing
+        v64 = view(zeros(Float64, 4), 1:4)
+        Exosphere._atomic_add_linear!(v64, 3, 2.5)
+        @test v64[3] == 2.5
+    end
 end
