@@ -515,7 +515,7 @@ end
     return local_vdf(p, x; t = t, kB = kB)
 end
 
-# Zero-closure tuple recursive dispatch helpers (0 heap allocations on Julia 1.11+, GPU-safe)
+# Zero-closure tuple recursive dispatch helpers (0 heap allocations, GPU-safe)
 @inline function _at_mass(comps::Tuple{C, Vararg}, ::Type{FT}, c::Int, idx::Int) where {C, FT}
     idx == c && return _component_mass(comps[1], FT)
     return _at_mass(Base.tail(comps), FT, c, idx + 1)

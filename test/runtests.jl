@@ -119,10 +119,14 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test check_no_stale_explicit_imports(Exosphere) === nothing
 
         docs_meta = Base.Docs.meta(Exosphere)
-        public_and_exported = [
-            s for s in names(Exosphere; all = true) if
-                s !== :Exosphere && Base.ispublic(Exosphere, s)
-        ]
+        public_and_exported = if VERSION >= v"1.11.0-DEV.469"
+            [
+                s for s in names(Exosphere; all = true) if
+                    s !== :Exosphere && Base.ispublic(Exosphere, s)
+            ]
+        else
+            [s for s in names(Exosphere) if s !== :Exosphere]
+        end
         missing_docstrings = [
             s for s in public_and_exported if
                 !haskey(docs_meta, Base.Docs.Binding(Exosphere, s))

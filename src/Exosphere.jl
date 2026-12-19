@@ -85,10 +85,27 @@ export GriddedNeutralField, sample_to_grid!
 # Adaptive quadrature
 export integrate_exosphere_box!
 
-public U_SI, MP_SI, ME_SI, KB_SI, E_SI
-public si_mass, si_length, si_number_density, si_velocity
-public si_temperature, si_energy, si_cross_section, si_frequency
-public push_particle!
+if VERSION >= v"1.11.0-DEV.469"
+    eval(
+        Expr(
+            :public,
+            :U_SI,
+            :MP_SI,
+            :ME_SI,
+            :KB_SI,
+            :E_SI,
+            :si_mass,
+            :si_length,
+            :si_number_density,
+            :si_velocity,
+            :si_temperature,
+            :si_energy,
+            :si_cross_section,
+            :si_frequency,
+            :push_particle!,
+        )
+    )
+end
 
 @setup_workload begin
     @compile_workload begin
