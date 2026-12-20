@@ -242,6 +242,10 @@ Mutable Structure-of-Arrays (SoA) Eulerian source-rate accumulator storing scala
 `(dn, dmom_x, dmom_y, dmom_z, dE)` over shape `(dims..., nspecies)` for thread-safe
 and GPU atomic two-way charge–neutral coupling. Accessing `.dmom` returns a zero-allocation
 view of `SVector{3}` vectors for backwards compatibility.
+
+CPU `Array` and CPU `SubArray` views (`Float64`, `Float32`, `Float16`) use dependency-free
+atomic updates natively. GPU arrays and other non-`Array` IEEE-float storage backends
+require loading `Atomix` (`using Atomix`) to activate `ExosphereAtomixExt`.
 """
 struct NeutralSourceBuffer{
         AN <: AbstractArray, AM <: AbstractArray, AE <: AbstractArray,
@@ -796,9 +800,49 @@ end
 # Two-Way Source & Particle Deposition on GriddedNeutralField
 # ------------------------------------------------------------------------------
 
-@inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val::FT) where {FT <: Base.IEEEFloat}
-    @inbounds Atomix.@atomic arr[lin] += val
-    return nothing
+for (FT, UT) in ((Float64, UInt64), (Float32, UInt32), (Float16, UInt16))
+    @eval @inline function _atomic_add_linear!(arr::Array{$FT}, lin::Int, val)
+        v = $FT(val)
+        GC.@preserve arr begin
+            ptr = Ptr{$UT}(pointer(arr, lin))
+            old_u = Core.Intrinsics.atomic_pointerref(ptr, :monotonic)
+            while true
+                new_u = reinterpret($UT, reinterpret($FT, old_u) + v)
+                old_u, ok = Core.Intrinsics.atomic_pointerreplace(
+                    ptr, old_u, new_u, :monotonic, :monotonic,
+                )
+                ok && break
+            end
+        end
+        return nothing
+    end
+end
+
+@inline function _atomic_add_linear!(
+        arr::SubArray{FT, N, <:Array{FT}}, lin::Int, val,
+    ) where {FT <: Base.IEEEFloat, N}
+    p = parent(arr)
+    ci = @inbounds CartesianIndices(arr)[lin]
+    pi = @inbounds Base.reindex(parentindices(arr), Tuple(ci))
+    plin = @inbounds LinearIndices(p)[pi...]
+    return _atomic_add_linear!(p, plin, val)
+end
+
+@noinline function _atomix_ext_missing(::Type{A}) where {A}
+    throw(
+        ArgumentError(
+            "Atomic updates on `NeutralSourceBuffer` backed by `$A` require `Atomix` " *
+                "(`using Atomix`) to load `ExosphereAtomixExt`.",
+        ),
+    )
+end
+
+_atomic_add_ext!(arr, lin, val) = _atomix_ext_missing(typeof(arr))
+
+@inline function _atomic_add_linear!(
+        arr::AbstractArray{FT}, lin::Int, val,
+    ) where {FT <: Base.IEEEFloat}
+    return _atomic_add_ext!(arr, lin, FT(val))
 end
 
 @inline function _atomic_add_linear!(arr::AbstractArray{FT}, lin::Int, val) where {FT}

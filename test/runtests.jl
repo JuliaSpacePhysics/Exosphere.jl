@@ -101,6 +101,23 @@ function _alloc_deposit_source!(model, loc, src, s)
     return @allocated deposit_neutral_source!(model, loc, src, s)
 end
 
+function _alloc_atomic_add!(arr, lin, val)
+    Exosphere._atomic_add_linear!(arr, lin, val)
+    return @allocated Exosphere._atomic_add_linear!(arr, lin, val)
+end
+
+struct _TestAtomicVec{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(v::_TestAtomicVec) = size(v.data)
+Base.getindex(v::_TestAtomicVec, i::Int) = v.data[i]
+Base.setindex!(v::_TestAtomicVec, x, i::Int) = (v.data[i] = x)
+Base.IndexStyle(::Type{<:_TestAtomicVec}) = IndexLinear()
+Base.pointer(v::_TestAtomicVec) = pointer(v.data)
+Base.pointer(v::_TestAtomicVec, i::Integer) = pointer(v.data, i)
+Base.elsize(::Type{_TestAtomicVec{T}}) where {T} = sizeof(T)
+Base.unsafe_convert(::Type{Ptr{T}}, v::_TestAtomicVec{T}) where {T} = pointer(v.data)
+
 struct _TestFloat32Adaptor end
 Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{Float64}) = Float32.(x)
 Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
@@ -1097,4 +1114,62 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test dmom_int ≈ v_src * src_test.dmom rtol = 1.0e-12
         @test dE_int ≈ v_src * src_test.dE rtol = 1.0e-12
     end
+
+    @testset "Zero-dep CPU atomic add" begin
+        # Before loading Atomix, CPU Array and CPU SubArray views use Core.Intrinsics.atomic_pointerreplace
+        @test Base.get_extension(Exosphere, :ExosphereAtomixExt) === nothing
+        a64 = zeros(Float64, 4)
+        a32 = zeros(Float32, 4)
+        a16 = zeros(Float16, 4)
+        @test _alloc_atomic_add!(a64, 2, 1.5) == 0
+        @test _alloc_atomic_add!(a32, 2, 1.5f0) == 0
+        @test _alloc_atomic_add!(a16, 2, Float16(1.5)) == 0
+        @test a64[2] == 3.0
+        @test a32[2] == 3.0f0
+        @test a16[2] == Float16(3.0)
+
+        a_thr = zeros(Float64, 1)
+        Threads.@threads for _ in 1:1000
+            Exosphere._atomic_add_linear!(a_thr, 1, 1.0)
+        end
+        @test a_thr[1] == 1000.0
+
+        # Contiguous and strided/sliced CPU SubArray views
+        v_contig = view(zeros(Float64, 4), 1:4)
+        v_strided = view(zeros(Float64, 4, 3), 1:2:4, 2)
+        @test _alloc_atomic_add!(v_contig, 3, 1.25) == 0
+        @test _alloc_atomic_add!(v_strided, 2, 2.5) == 0
+        @test v_contig[3] == 2.5
+        @test v_strided[2] == 5.0
+
+        v_thr = view(zeros(Float64, 2), 2:2)
+        Threads.@threads for _ in 1:1000
+            Exosphere._atomic_add_linear!(v_thr, 1, 1.0)
+        end
+        @test v_thr[1] == 1000.0
+
+        # Non-Array, non-SubArray IEEEFloat storage requires Atomix before extension loads
+        w = _TestAtomicVec(zeros(Float64, 4))
+        err = try
+            Exosphere._atomic_add_linear!(w, 2, 1.5)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("Atomix", sprint(showerror, err))
+    end
+end
+
+using Atomix: Atomix
+
+@testset "ExosphereAtomixExt" begin
+    ext = Base.get_extension(Exosphere, :ExosphereAtomixExt)
+    @test ext !== nothing
+    @test check_no_implicit_imports(ext; skip = (Base, Core)) === nothing
+    @test check_no_stale_explicit_imports(ext) === nothing
+    Aqua.test_ambiguities(Exosphere)
+    w = _TestAtomicVec(zeros(Float64, 4))
+    Exosphere._atomic_add_linear!(w, 2, 1.5)
+    @test w[2] == 1.5
 end

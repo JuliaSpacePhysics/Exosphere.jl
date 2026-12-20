@@ -4,7 +4,6 @@ authors = ["Hongyang Zhou <hyzhou@umich.edu> and contributors"]
 version = "0.1.0"
 
 [deps]
-Atomix = "a9b6321e-bd34-4604-b9c9-b65b8de01458"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MuladdMacro = "46d2c3a1-f734-5fdb-9937-b9b9aeba4221"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
@@ -14,11 +13,13 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 
 [weakdeps]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+Atomix = "a9b6321e-bd34-4604-b9c9-b65b8de01458"
 PlasmaPopulations = "19fe0aba-210f-40e6-8711-72208e0968be"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [extensions]
 ExosphereAdaptExt = "Adapt"
+ExosphereAtomixExt = "Atomix"
 ExospherePlasmaPopulationsExt = "PlasmaPopulations"
 ExosphereUnitfulExt = "Unitful"
 
@@ -41,6 +42,7 @@ julia = "1.10"
 [extras]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+Atomix = "a9b6321e-bd34-4604-b9c9-b65b8de01458"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 PlasmaPopulations = "19fe0aba-210f-40e6-8711-72208e0968be"
@@ -48,4 +50,4 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Unitful = "1986cc42-f94f-5a68-af5c-568840ba703d"
 
 [targets]
-test = ["Test", "Aqua", "ExplicitImports", "ForwardDiff", "Unitful", "Adapt", "PlasmaPopulations"]
+test = ["Test", "Aqua", "ExplicitImports", "ForwardDiff", "Unitful", "Adapt", "Atomix", "PlasmaPopulations"]
