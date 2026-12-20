@@ -3,7 +3,7 @@ module ExosphereAtomixExt
 using Atomix: Atomix
 using Exosphere: Exosphere
 
-@inline function Exosphere._atomic_add_linear!(
+@inline function Exosphere._atomic_add_ext!(
         arr::AbstractArray{FT}, lin::Int, val::FT,
     ) where {FT <: Base.IEEEFloat}
     @inbounds Atomix.@atomic arr[lin] += val

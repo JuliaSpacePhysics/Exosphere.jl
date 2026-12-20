@@ -133,9 +133,12 @@ println("Buffered ENAs = ", length(active_particles(neutral_particles(field))))
 
 ## Optional Package Extensions
 
-`Exosphere.jl` keeps core runtime dependencies minimal and provides three automatic
+`Exosphere.jl` keeps core runtime dependencies minimal and provides four automatic
 package extensions loaded only when the corresponding package is imported:
 
+- **`Atomix.jl`** (`ExosphereAtomixExt`): atomic [`NeutralSourceBuffer`](@ref)
+  deposition on GPU arrays and other non-`Array` IEEE-float storage backends (CPU
+  `Array` and CPU `SubArray` views use dependency-free atomic updates natively).
 - **`Unitful.jl`** (`ExosphereUnitfulExt`): physical-unit constructors for
   `ExponentialProfile`, `PowerLawProfile`, `ChamberlainProfile`, dimensional conversions
   via [`UnitScale`](@ref), [`to_code_units`](@ref), [`from_code_units`](@ref), and

@@ -1099,16 +1099,20 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
     end
 
     @testset "Zero-dep CPU atomic add & ExosphereAtomixExt" begin
-        # Before loading Atomix, CPU Array uses Core.Intrinsics.atomic_pointerreplace
+        # Before loading Atomix, CPU Array and CPU SubArray views use Core.Intrinsics.atomic_pointerreplace
         @test Base.get_extension(Exosphere, :ExosphereAtomixExt) === nothing
         a64 = zeros(Float64, 4)
         a32 = zeros(Float32, 4)
+        a16 = zeros(Float16, 4)
         Exosphere._atomic_add_linear!(a64, 2, 1.5)
         Exosphere._atomic_add_linear!(a32, 2, 1.5f0)
+        Exosphere._atomic_add_linear!(a16, 2, Float16(1.5))
         @test (@allocated Exosphere._atomic_add_linear!(a64, 2, 2.25)) == 0
         @test (@allocated Exosphere._atomic_add_linear!(a32, 2, 2.25f0)) == 0
+        @test (@allocated Exosphere._atomic_add_linear!(a16, 2, Float16(2.25))) == 0
         @test a64[2] == 3.75
         @test a32[2] == 3.75f0
+        @test a16[2] == Float16(3.75)
 
         a_thr = zeros(Float64, 1)
         Threads.@threads for _ in 1:1000
@@ -1116,11 +1120,41 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         end
         @test a_thr[1] == 1000.0
 
+        # Contiguous and strided/sliced CPU SubArray views
+        v_contig = view(zeros(Float64, 4), 1:4)
+        v_strided = view(zeros(Float64, 4, 3), 1:2:4, 2)
+        Exosphere._atomic_add_linear!(v_contig, 3, 1.25)
+        Exosphere._atomic_add_linear!(v_strided, 2, 2.5)
+        @test (@allocated Exosphere._atomic_add_linear!(v_contig, 3, 0.75)) == 0
+        @test (@allocated Exosphere._atomic_add_linear!(v_strided, 2, 0.5)) == 0
+        @test v_contig[3] == 2.0
+        @test v_strided[2] == 3.0
+
+        v_thr = view(zeros(Float64, 2), 2:2)
+        Threads.@threads for _ in 1:1000
+            Exosphere._atomic_add_linear!(v_thr, 1, 1.0)
+        end
+        @test v_thr[1] == 1000.0
+
+        # Non-Array, non-SubArray IEEEFloat storage requires Atomix before extension loads
+        r = reshape(view(zeros(Float64, 8), 1:2:7), 2, 2)
+        err = try
+            Exosphere._atomic_add_linear!(r, 2, 1.5)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        @test occursin("Atomix", sprint(showerror, err))
+
         # Loading Atomix activates ExosphereAtomixExt for generic AbstractArrays
         @eval using Atomix: Atomix
-        @test Base.get_extension(Exosphere, :ExosphereAtomixExt) !== nothing
-        v64 = view(zeros(Float64, 4), 1:4)
-        Exosphere._atomic_add_linear!(v64, 3, 2.5)
-        @test v64[3] == 2.5
+        ext = Base.get_extension(Exosphere, :ExosphereAtomixExt)
+        @test ext !== nothing
+        @test check_no_implicit_imports(ext; skip = (Base, Core)) === nothing
+        @test check_no_stale_explicit_imports(ext) === nothing
+        Aqua.test_ambiguities(Exosphere)
+        Exosphere._atomic_add_linear!(r, 2, 1.5)
+        @test r[2] == 1.5
     end
 end
