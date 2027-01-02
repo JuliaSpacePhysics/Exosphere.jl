@@ -96,6 +96,15 @@ struct SphericalNeutralGrid{FT <: AbstractFloat, VR <: AbstractVector{FT}} <:
     e_phi90::SVector{3, FT}
 end
 
+@inline function _orthonormal_perp_pair(a::SVector{3, FT}) where {FT}
+    ref = abs(a[1]) < FT(0.9) ? SVector{3, FT}(one(FT), zero(FT), zero(FT)) :
+        SVector{3, FT}(zero(FT), one(FT), zero(FT))
+    e1_raw = cross(a, ref)
+    e1 = e1_raw / norm(e1_raw)
+    e2 = cross(a, e1)
+    return e1, e2
+end
+
 function SphericalNeutralGrid(
         r::AbstractVector{<:Real};
         ntheta::Integer = 1,
@@ -527,7 +536,7 @@ end
 # Direct cell-index queries (zero interpolation overhead on matched grids)
 @inline function neutral_state(
         f::GriddedNeutralField, idx::CartesianIndex;
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     )
     s = Int(species)
     @inbounds return NeutralState(f.n[idx, s], f.u[idx, s], f.T[idx, s])
@@ -548,31 +557,31 @@ end
 end
 
 @inline function _fallback_state_bg(
-        ::Nothing, ::Type{FT}, x::SVector{3}, t, species::Int, kB::Number,
+        ::Nothing, ::Type{FT}, x::SVector{3}, t, species::Int,
     ) where {FT}
     T = float(promote_type(FT, eltype(x)))
     return NeutralState(zero(T), SVector{3, T}(zero(T), zero(T), zero(T)), zero(T))
 end
 
 @inline function _fallback_state_bg(
-        bg::AbstractNeutralModel, ::Type{FT}, x::SVector{3}, t, species::Int, kB::Number,
+        bg::AbstractNeutralModel, ::Type{FT}, x::SVector{3}, t, species::Int,
     ) where {FT}
-    return neutral_state(bg, x; t = t, species = species, kB = kB)
+    return neutral_state(bg, x; t = t, species = species)
 end
 
 @inline function _fallback_state(
-        f::GriddedNeutralField, x::SVector{3}, t, species::Int, kB::Number,
+        f::GriddedNeutralField, x::SVector{3}, t, species::Int,
     )
-    return _fallback_state_bg(f.background, eltype(f.n), x, t, species, kB)
+    return _fallback_state_bg(f.background, eltype(f.n), x, t, species)
 end
 
 # 1D, 2D, 3D Cartesian interpolation
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{1, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{1, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
-    ok1 || return _fallback_state(f, x, t, s, kB)
+    ok1 || return _fallback_state(f, x, t, s)
     a0 = one(w1) - w1
     @inbounds begin
         n = a0 * f.n[i0, s] + w1 * f.n[i1, s]
@@ -583,12 +592,12 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{2, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{2, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
-    (ok1 && ok2) || return _fallback_state(f, x, t, s, kB)
+    (ok1 && ok2) || return _fallback_state(f, x, t, s)
     a1 = one(w1) - w1
     a2 = one(w2) - w2
     w00 = a1 * a2
@@ -607,13 +616,13 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{3, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{3, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
     ok3, k0, k1, w3 = _axis_interp(x[3], g.origin[3], g.inv_dx[3], g.dims[3])
-    (ok1 && ok2 && ok3) || return _fallback_state(f, x, t, s, kB)
+    (ok1 && ok2 && ok3) || return _fallback_state(f, x, t, s)
     a1 = one(w1) - w1
     a2 = one(w2) - w2
     a3 = one(w3) - w3
@@ -662,12 +671,12 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{<:SphericalNeutralGrid{FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{<:SphericalNeutralGrid{FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     r, th, ph = _spherical_coords(g, x)
     @inbounds begin
-        (r < g.r[1] || r > g.r[end]) && return _fallback_state(f, x, t, s, kB)
+        (r < g.r[1] || r > g.r[end]) && return _fallback_state(f, x, t, s)
         ir = _find_bracket(g.r, r)
         wr = (r - g.r[ir]) / (g.r[ir + 1] - g.r[ir])
         ar = one(wr) - wr
@@ -742,10 +751,10 @@ end
 
 @inline function neutral_state(
         f::GriddedNeutralField, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     )
     xv = _as_svec3(x)
-    st = _interp_state(f, xv, t, Int(species), kB)
+    st = _interp_state(f, xv, t, Int(species))
     if f.Rp > zero(f.Rp) && _grid_radius(f.grid, xv) < f.Rp
         return NeutralState(zero(st.n), st.u, st.T)
     end
@@ -765,16 +774,6 @@ end
         tot += neutral_state(f, xv; t = t, species = s).n
     end
     return tot
-end
-
-@inline function local_vdf(
-        f::GriddedNeutralField, loc::Union{CartesianIndex, AbstractVector{<:Real}};
-        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
-    )
-    kb = kB === nothing ? f.kB : kB
-    ns = neutral_state(f, loc; t = t, species = species, kB = kb)
-    sp = NeutralSpecies(; m = species_mass(f, species))
-    return _local_vdf_from_uT(sp, ns.u, ns.T, kb)
 end
 
 @inline function local_scale_height(

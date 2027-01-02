@@ -1,74 +1,62 @@
 module ExospherePlasmaPopulationsExt
 
 import Exosphere
-using Exosphere: AbstractNeutralProfile, BiMaxwellianNeutral, ColdNeutral, E_SI, KB_SI,
-    Maxwellian, NeutralPopulation, NeutralSpecies, PlasmaState, UnitScale
+using Exosphere: AbstractNeutralModel, AbstractNeutralProfile, E_SI, KB_SI,
+    NeutralPopulation, PlasmaState, UnitScale, _model_kb, neutral_state, species_mass
 import PlasmaPopulations as PP
 using StaticArrays: SVector
-using Statistics: mean
 
 # ------------------------------------------------------------------------------
-# Particle -> NeutralSpecies
+# PlasmaPopulations.Particle -> Exosphere.NeutralPopulation
 # ------------------------------------------------------------------------------
-
-function Exosphere.NeutralSpecies(p::PP.Particle)
-    iszero(p.q) || throw(
-        ArgumentError("NeutralSpecies(p::PlasmaPopulations.Particle) requires q == 0 (got q = $(p.q))")
-    )
-    return NeutralSpecies(; m = p.m)
-end
-
-function Exosphere.NeutralSpecies(scale::UnitScale{FT}, p::PP.Particle) where {FT}
-    iszero(p.q) || throw(
-        ArgumentError("NeutralSpecies(scale, p::PlasmaPopulations.Particle) requires q == 0 (got q = $(p.q))")
-    )
-    return NeutralSpecies(; m = FT(p.m / scale.m0))
-end
-
-# ------------------------------------------------------------------------------
-# PlasmaPopulations.AbstractVDF -> Exosphere AbstractNeutralVDF
-# ------------------------------------------------------------------------------
-
-function Exosphere.ColdNeutral(d::PP.Cold)
-    u = mean(d)
-    return ColdNeutral(; u = SVector{3}(u[1], u[2], u[3]))
-end
-
-function Exosphere.Maxwellian(d::PP.BiMaxwellian)
-    d.vth_perp == d.vth_para || throw(
-        ArgumentError("Maxwellian(d::BiMaxwellian) requires isotropic vth_perp == vth_para; use BiMaxwellianNeutral")
-    )
-    u = mean(d)
-    return Maxwellian(; vth = d.vth_para, u = SVector{3}(u[1], u[2], u[3]))
-end
-
-function Exosphere.BiMaxwellianNeutral(
-        d::PP.BiMaxwellian; axis::Union{NTuple{3, Real}, SVector{3, <:Real}} = (0.0, 0.0, 1.0),
-    )
-    u = mean(d)
-    return BiMaxwellianNeutral(;
-        vth_perp = d.vth_perp, vth_para = d.vth_para,
-        u = SVector{3}(u[1], u[2], u[3]), axis = axis,
-    )
-end
 
 function Exosphere.NeutralPopulation(
         p::PP.Particle, profile::AbstractNeutralProfile; kw...,
     )
-    return NeutralPopulation(NeutralSpecies(p), profile; kw...)
+    iszero(p.q) || throw(
+        ArgumentError("NeutralPopulation(p::PlasmaPopulations.Particle, ...) requires q == 0 (got q = $(p.q))")
+    )
+    return NeutralPopulation(profile; mass = p.m, kw...)
 end
 
 function Exosphere.NeutralPopulation(
-        p::PP.Particle, profile::AbstractNeutralProfile, vdf::PP.Cold,
+        scale::UnitScale{FT}, p::PP.Particle, profile::AbstractNeutralProfile; kw...,
+    ) where {FT}
+    iszero(p.q) || throw(
+        ArgumentError("NeutralPopulation(scale, p::PlasmaPopulations.Particle, ...) requires q == 0 (got q = $(p.q))")
     )
-    return NeutralPopulation(NeutralSpecies(p), profile, ColdNeutral(vdf))
+    return NeutralPopulation(profile; mass = FT(p.m / scale.m0), kw...)
 end
 
-function Exosphere.NeutralPopulation(
-        p::PP.Particle, profile::AbstractNeutralProfile, vdf::PP.BiMaxwellian,
+# ------------------------------------------------------------------------------
+# Exosphere.AbstractNeutralModel -> PlasmaPopulations.Oriented VDF (SI m/s)
+# ------------------------------------------------------------------------------
+
+function Exosphere.local_vdf(
+        model::AbstractNeutralModel,
+        loc;
+        t = nothing,
+        species::Integer = 1,
+        scale::Union{Nothing, UnitScale} = nothing,
     )
-    nvdf = vdf.vth_perp == vdf.vth_para ? Maxwellian(vdf) : BiMaxwellianNeutral(vdf)
-    return NeutralPopulation(NeutralSpecies(p), profile, nvdf)
+    kb = _model_kb(model)
+    if scale === nothing && !isapprox(Float64(kb), KB_SI; rtol = 1.0e-5)
+        throw(
+            ArgumentError(
+                "local_vdf: normalized model (kB = $kb) requires `scale::UnitScale` to construct a physical PlasmaPopulations VDF",
+            )
+        )
+    end
+    ns = neutral_state(model, loc; t = t, species = species)
+    m = species_mass(model, species)
+    v_scale = scale === nothing ? one(float(eltype(ns.u))) : scale.v0
+    u_si = SVector{3}(ns.u[1] * v_scale, ns.u[2] * v_scale, ns.u[3] * v_scale)
+    axis = SVector(zero(eltype(u_si)), zero(eltype(u_si)), one(eltype(u_si)))
+    if ns.T <= zero(ns.T)
+        return PP.Oriented(PP.Cold(), axis; u = u_si)
+    end
+    vth_si = sqrt((2 * kb * ns.T) / m) * v_scale
+    return PP.Oriented(PP.BiMaxwellian(; vth = vth_si), axis; u = u_si)
 end
 
 # ------------------------------------------------------------------------------
@@ -76,7 +64,7 @@ end
 # ------------------------------------------------------------------------------
 
 function Exosphere.PlasmaState(pop::PP.Population)
-    u_raw = mean(pop.vdf)
+    u_raw = PP.mean(pop.vdf)
     u = SVector{3}(u_raw[1], u_raw[2], u_raw[3])
     t_perp_eV, t_para_eV = PP.temperature_perp_para(pop)
     T_K = ((2 * t_perp_eV + t_para_eV) / 3) * (E_SI / KB_SI)
@@ -84,7 +72,7 @@ function Exosphere.PlasmaState(pop::PP.Population)
 end
 
 function Exosphere.PlasmaState(scale::UnitScale{FT}, pop::PP.Population) where {FT}
-    u_raw = mean(pop.vdf)
+    u_raw = PP.mean(pop.vdf)
     u = SVector{3, FT}(FT(u_raw[1]) / scale.v0, FT(u_raw[2]) / scale.v0, FT(u_raw[3]) / scale.v0)
     t_perp_eV, t_para_eV = PP.temperature_perp_para(pop)
     kBT_J = ((2 * t_perp_eV + t_para_eV) / 3) * E_SI

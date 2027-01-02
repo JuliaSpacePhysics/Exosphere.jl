@@ -86,14 +86,9 @@ function _alloc_couple_point!(model, loc, ch, plasma, s)
     return @allocated couple_point!(model, loc, ch, plasma; species = s)
 end
 
-function _alloc_vdf_rand(rng, vdf)
-    rand(rng, vdf)
-    return @allocated rand(rng, vdf)
-end
-
-function _alloc_vdf_pdf(vdf, v)
-    pdf(vdf, v)
-    return @allocated pdf(vdf, v)
+function _alloc_sample_velocity(rng, model, x, s)
+    sample_velocity(rng, model, x; species = s)
+    return @allocated sample_velocity(rng, model, x; species = s)
 end
 
 function _alloc_deposit_source!(model, loc, src, s)
@@ -200,11 +195,13 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test_throws ArgumentError OpticalDepth(; cross_sections = [0.1], min_production = 1.5)
 
         p1 = NeutralPopulation(
-            NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
+            ExponentialProfile(100.0, 1.0, 0.2);
+            mass = 16.0,
             temperature = ConstantTemperature(0.01),
         )
         p_zero_k = NeutralPopulation(
-            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 0.0);
+            PowerLawProfile(10.0, 1.0, 0.0);
+            mass = 1.0,
             temperature = ConstantTemperature(0.01),
         )
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0)
@@ -237,7 +234,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             chapman_component = 2,
         )
         p2 = NeutralPopulation(
-            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0);
+            PowerLawProfile(10.0, 1.0, 2.0);
+            mass = 1.0,
             temperature = ConstantTemperature(0.01),
         )
         exo_custom = ExosphereModel(p1, p2; planet_radius = 1.0, optical_depth = od_custom)
@@ -291,7 +289,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test sumN[1] > 0.0
 
         p_wide = NeutralPopulation(
-            NeutralSpecies(; m = 16.0), ExponentialProfile(10.0, 1.0, 1.0);
+            ExponentialProfile(10.0, 1.0, 1.0);
+            mass = 16.0,
             temperature = ConstantTemperature(0.01),
         )
         exo_wide = ExosphereModel(p_wide; planet_radius = 1.0)
@@ -343,11 +342,13 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test shadow_factor(sc, -6.0, 0.5, 0.0) == 1.0
 
         p1 = NeutralPopulation(
-            NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
+            ExponentialProfile(100.0, 1.0, 0.2);
+            mass = 16.0,
             temperature = ConstantTemperature(0.01),
         )
         p2 = NeutralPopulation(
-            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0);
+            PowerLawProfile(10.0, 1.0, 2.0);
+            mass = 1.0,
             temperature = ConstantTemperature(0.01),
         )
         od = OpticalDepth(; cross_sections = (0.05, 0.0), solar_dir = (1.0, 0.0, 0.0), chapman = true)
@@ -371,75 +372,55 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test charge_exchange_rate(0.1, 2.0, 3.0, 4.0) ≈ 2.4
     end
 
-    @testset "NeutralSpecies & Neutral VDFs (PlasmaPopulations.jl Style)" begin
-        sp_o = NeutralSpecies("O")
-        sp_co2 = NeutralSpecies("CO2")
-        sp_o18 = NeutralSpecies("{18}O")
-        sp_hdo = NeutralSpecies("HDO")
-        @test isbits(sp_o)
-        @test atomic_mass(sp_o) ≈ 15.999
-        @test atomic_mass(sp_co2) ≈ 12.011 + 2 * 15.999
-        @test atomic_mass(sp_o18) ≈ 17.99915961286
-        @test atomic_mass(sp_hdo) ≈ 1.008 + 2.014101777844 + 15.999
-        @test NeutralSpecies{Float32}(sp_o) isa NeutralSpecies{Float32}
-        @test_throws ArgumentError NeutralSpecies(; m = -1.0)
-        @test_throws ArgumentError NeutralSpecies("Zz2")
-        @test_throws ArgumentError NeutralSpecies("{99}O")
+    @testset "NeutralPopulation & Native Velocity Sampling" begin
+        @test_throws ArgumentError NeutralPopulation(ExponentialProfile(10.0, 1.0, 0.5); mass = -1.0)
+        @test_throws ArgumentError NeutralPopulation(ExponentialProfile(10.0, 1.0, 0.5); mass = 0.0)
 
-        # Code-unit scaling of species
-        scale = UnitScale(; length = 3390.0e3, density = 1.0e6, velocity = 1.0e5, mass = Exosphere.MP_SI)
-        sp_o_code = NeutralSpecies(scale, "O")
-        @test sp_o_code.m ≈ (15.999 * Exosphere.U_SI) / Exosphere.MP_SI
-        @test to_code_units(scale, sp_o).m ≈ sp_o_code.m
-
-        # ColdNeutral
-        sp_c = NeutralSpecies(; m = 16.0)
-        cold = ColdNeutral(sp_c; u = (1.0, -2.0, 0.5))
-        @test isbits(cold)
-        @test mean(cold) == SVector(1.0, -2.0, 0.5)
-        @test cov(cold) == zero(SMatrix{3, 3, Float64})
-        @test thermal_speed(cold) == 0.0
-        @test vdf_temperature(sp_c, cold) == 0.0
-        rng = MersenneTwister(42)
-        @test rand(rng, cold) == SVector(1.0, -2.0, 0.5)
-        @test _alloc_vdf_rand(rng, cold) == 0
-
-        # Maxwellian
-        maxw = Maxwellian(sp_c; T = 0.08, u = (1.0, 0.5, -0.25))
-        @test isbits(maxw)
-        @test thermal_speed(maxw) ≈ sqrt(2 * 0.08 / 16.0)
-        @test vdf_temperature(sp_c, maxw) ≈ 0.08
-        @test temperature_perp_para(sp_c, maxw) == (vdf_temperature(sp_c, maxw), vdf_temperature(sp_c, maxw))
-        @test mean(maxw) == SVector(1.0, 0.5, -0.25)
-        @test cov(maxw)[1, 1] ≈ 0.5 * maxw.vth^2
-        @test pdf(maxw, maxw.u) ≈ inv((π * maxw.vth^2)^1.5)
-        @test pdf(maxw)(maxw.u) == pdf(maxw, maxw.u)
-        @test _alloc_vdf_rand(rng, maxw) == 0
-        @test _alloc_vdf_pdf(maxw, SVector(1.1, 0.5, -0.2)) == 0
-        # Monte Carlo sample moments match mean & cov
-        samples = rand(rng, maxw, 40_000)
-        m_est = mean(samples)
-        @test isapprox(m_est, maxw.u; atol = 5.0e-3)
-        v_est = mean(s -> sum(abs2, s - maxw.u), samples)
-        @test isapprox(v_est, 1.5 * maxw.vth^2; rtol = 0.03)
-
-        # BiMaxwellianNeutral
-        bimax = BiMaxwellianNeutral(
-            sp_c; T_perp = 0.04, T_para = 0.16, u = (0.2, 0.0, 0.0), axis = (1.0, 0.0, 0.0),
+        # Default temperature is cold (0.0) matching mass precision
+        pop_cold = NeutralPopulation(
+            ExponentialProfile(10.0, 1.0, 0.5);
+            mass = 16.0,
+            velocity = ConstantVelocity((1.0, -2.0, 0.5)),
         )
-        @test isbits(bimax)
-        tp, tl = temperature_perp_para(sp_c, bimax)
-        @test tp ≈ 0.04 && tl ≈ 0.16
-        @test vdf_temperature(sp_c, bimax) ≈ (2 * 0.04 + 0.16) / 3
-        @test cov(bimax)[1, 1] ≈ 0.5 * bimax.vth_para^2
-        @test cov(bimax)[2, 2] ≈ 0.5 * bimax.vth_perp^2
-        @test _alloc_vdf_rand(rng, bimax) == 0
-        @test _alloc_vdf_pdf(bimax, SVector(0.3, 0.1, 0.0)) == 0
-        bm_samples = rand(rng, bimax, 40_000)
-        var_x = mean(s -> (s[1] - 0.2)^2, bm_samples)
-        var_y = mean(s -> s[2]^2, bm_samples)
-        @test isapprox(var_x, 0.5 * bimax.vth_para^2; rtol = 0.05)
-        @test isapprox(var_y, 0.5 * bimax.vth_perp^2; rtol = 0.05)
+        @test isbits(pop_cold)
+        @test species_mass(pop_cold) == 16.0
+        st_cold = neutral_state(pop_cold, SVector(1.5, 0.0, 0.0))
+        @test st_cold.T == 0.0
+        @test st_cold.u == SVector(1.0, -2.0, 0.5)
+
+        rng = MersenneTwister(42)
+        exo_cold = ExosphereModel(pop_cold; planet_radius = 1.0, kB = 1.0)
+        @test sample_velocity(rng, exo_cold, SVector(1.5, 0.0, 0.0)) == SVector(1.0, -2.0, 0.5)
+        @test _alloc_sample_velocity(rng, exo_cold, SVector(1.5, 0.0, 0.0), 1) == 0
+
+        # Thermal Maxwellian sampling (code units, kB = 1)
+        pop_warm = NeutralPopulation(
+            ExponentialProfile(10.0, 1.0, 0.5);
+            mass = 16.0,
+            velocity = ConstantVelocity((1.0, 0.5, -0.25)),
+            temperature = ConstantTemperature(0.08),
+        )
+        exo_warm = ExosphereModel(pop_warm; planet_radius = 1.0, kB = 1.0)
+        @test _alloc_sample_velocity(rng, exo_warm, SVector(1.5, 0.0, 0.0), 1) == 0
+        samples = [sample_velocity(rng, exo_warm, SVector(1.5, 0.0, 0.0)) for _ in 1:40_000]
+        @test isapprox(mean(samples), SVector(1.0, 0.5, -0.25); atol = 5.0e-3)
+        expected_var = 0.08 / 16.0
+        v_est = mean(s -> sum(abs2, s - SVector(1.0, 0.5, -0.25)), samples)
+        @test isapprox(v_est, 3 * expected_var; rtol = 0.03)
+
+        # Physical SI sampling on mars_exosphere() (200 K cold O -> σ ≈ 322 m/s)
+        mars = mars_exosphere()
+        @test n_components(mars) == 3
+        x_m = SVector(3.39e6 + 4.0e5, 0.0, 0.0)
+        si_samples = [sample_velocity(rng, mars, x_m; species = 1) for _ in 1:20_000]
+        sigma_o = sqrt(Exosphere.KB_SI * 200.0 / species_mass(mars, 1))
+        @test isapprox(sigma_o, 322.4; rtol = 0.01)
+        v2_si = mean(s -> sum(abs2, s), si_samples)
+        @test isapprox(v2_si, 3 * sigma_o^2; rtol = 0.04)
+
+        # Float32 precision preservation
+        st32 = NeutralState(10.0f0, SVector(1.0f0, 0.0f0, 0.0f0), 200.0f0)
+        @test (@inferred sample_velocity(rng, st32, Float32(16 * Exosphere.U_SI))) isa SVector{3, Float32}
     end
 
     @testset "3D Asymmetric, Composite, Tabulated, Temporal Profiles & Kinematics" begin
@@ -496,21 +477,19 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
     end
 
     @testset "GPU/isbits Tuple ExosphereModel & RayOpticalDepth" begin
-        sp_o = NeutralSpecies(; m = 16.0)
-        sp_h = NeutralSpecies(; m = 1.0)
         pop_o = NeutralPopulation(
-            sp_o,
             ExponentialProfile(100.0, 1.0, 0.2);
+            mass = 16.0,
             velocity = CorotationVelocity((0.0, 0.0, 0.01)),
             temperature = ConstantTemperature(0.01),
         )
         pop_h = NeutralPopulation(
-            sp_h,
-            PowerLawProfile(10.0, 1.0, 2.0),
-            Maxwellian(sp_h; T = 0.02),
+            PowerLawProfile(10.0, 1.0, 2.0);
+            mass = 1.0,
+            temperature = ConstantTemperature(0.02),
         )
         od_s = OpticalDepth(; cross_sections = (0.05, 0.01), chapman = true)
-        exo_s = ExosphereModel(pop_o, pop_h; planet_radius = 1.0, optical_depth = od_s)
+        exo_s = ExosphereModel(pop_o, pop_h; planet_radius = 1.0, optical_depth = od_s, kB = 1.0)
         @test isbits(exo_s)
         @test coupling_mode(exo_s) === OneWayCoupling()
         @test n_components(exo_s) == 2
@@ -529,8 +508,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # Float32 tuple ExosphereModel isbits & inferred
         pop_o32 = NeutralPopulation(
-            NeutralSpecies(; m = 16.0f0),
             ExponentialProfile(100.0f0, 1.0f0, 0.2f0; FT = Float32);
+            mass = 16.0f0,
             temperature = ConstantTemperature(0.01f0),
         )
         od32 = OpticalDepth(; cross_sections = (0.05f0,), chapman = true, FT = Float32)
@@ -666,10 +645,9 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
     end
 
     @testset "GriddedNeutralField, Two-Way Coupling, CIC Conservation & Adapt" begin
-        sp_o = NeutralSpecies(; m = 16.0)
         pop_o = NeutralPopulation(
-            sp_o,
             ExponentialProfile(100.0, 1.0, 0.5);
+            mass = 16.0,
             velocity = CorotationVelocity((0.0, 0.0, 0.05)),
             temperature = ConstantTemperature(0.02),
         )
@@ -806,8 +784,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         ad_chap = ForwardDiff.derivative(c -> chapman_function(20.0, c), 0.5)
         @test isapprox(ad_chap, fd_chap; rtol = 1.0e-6)
 
-        sp_o = NeutralSpecies(; m = 16.0)
-        pop_o = NeutralPopulation(sp_o, exp_p; temperature = ConstantTemperature(0.01))
+        pop_o = NeutralPopulation(exp_p; mass = 16.0, temperature = ConstantTemperature(0.01))
         exo_ad = ExosphereModel(
             pop_o; planet_radius = 1.0,
             optical_depth = OpticalDepth(; cross_sections = (0.05,), chapman = true),
@@ -866,9 +843,9 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test to_code_units(scale, 3390.0u"km") ≈ 1.0
         @test isapprox(from_code_units(scale, 1.0, u"km"), 3390.0u"km")
 
-        # NeutralSpecies with Unitful mass
-        sp_u = NeutralSpecies(; m = 16.0u"u")
-        @test atomic_mass(sp_u) ≈ 16.0
+        # NeutralPopulation with Unitful mass
+        pop_u = NeutralPopulation(ExponentialProfile(1.0e12, 3.39e6, 2.0e5); mass = 16.0u"u")
+        @test species_mass(pop_u) ≈ 16.0 * Exosphere.U_SI
 
         # Physical SI conservative exchange with Unitful quantities and kB = KB_SI
         p_si = PlasmaState(5.0u"cm^-3", SVector(-300.0u"km/s", 0.0u"km/s", 0.0u"km/s"), 1.0e5u"K", 16.0u"u")
@@ -883,25 +860,61 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
     @testset "PlasmaPopulations.jl Extension" begin
         pp_o0 = PP.Particle("O", 0)
-        sp_from_pp = NeutralSpecies(pp_o0)
-        @test atomic_mass(sp_from_pp) ≈ 15.999
-        @test_throws ArgumentError NeutralSpecies(PP.Proton)
-
-        pp_vdf = PP.BiMaxwellian(pp_o0; T = 0.02, vd_para = 100.0)
-        m_exo = Maxwellian(pp_vdf)
-        @test m_exo.vth ≈ pp_vdf.vth_para
-        @test mean(m_exo) == SVector(0.0, 0.0, 100.0)
-
-        pop_n = NeutralPopulation(pp_o0, ExponentialProfile(1.0e12, 3.39e6, 2.0e5), pp_vdf)
+        pop_n = NeutralPopulation(
+            pp_o0, ExponentialProfile(1.0e12, 3.39e6, 2.0e5);
+            temperature = ConstantTemperature(200.0),
+        )
         @test isbits(pop_n)
         @test species_mass(pop_n) ≈ pp_o0.m
+        @test_throws ArgumentError NeutralPopulation(PP.Proton, ExponentialProfile(1.0, 1.0, 0.5))
 
+        # Scaled Particle -> NeutralPopulation
+        sc_pp = UnitScale(; length = 3.39e6, density = 1.0e6, velocity = 1.0e5, mass = Exosphere.MP_SI)
+        pop_n_cd = NeutralPopulation(sc_pp, pp_o0, ExponentialProfile(1.0, 1.0, 0.1))
+        @test species_mass(pop_n_cd) ≈ pp_o0.m / sc_pp.m0
+        @test_throws ArgumentError NeutralPopulation(sc_pp, PP.Proton, ExponentialProfile(1.0, 1.0, 0.1))
+
+        # local_vdf returns PlasmaPopulations.Oriented(BiMaxwellian/Cold) in SI m/s
+        mars_si = mars_exosphere()
+        mars_cd = mars_exosphere(; scale = sc_pp)
+        x_si = SVector(3.39e6 + 4.0e5, 0.0, 0.0)
+        x_cd = x_si / sc_pp.L0
+        d_si = local_vdf(mars_si, x_si; species = 1)
+        @test d_si isa PP.Oriented
+        @test mean(d_si) == SVector(0.0, 0.0, 0.0)
+        @test cov(d_si)[1, 1] ≈ (Exosphere.KB_SI * 200.0) / species_mass(mars_si, 1)
+        # Normalized model requires scale for physical PP VDF
+        @test_throws ArgumentError local_vdf(mars_cd, x_cd; species = 1)
+        d_from_cd = local_vdf(mars_cd, x_cd; species = 1, scale = sc_pp)
+        @test cov(d_from_cd)[1, 1] ≈ cov(d_si)[1, 1]
+        @test mean(d_from_cd) ≈ mean(d_si)
+
+        # Cold model -> PP.Oriented(PP.Cold)
+        exo_cold = ExosphereModel(
+            NeutralPopulation(ExponentialProfile(1.0e12, 3.39e6, 2.0e5); mass = pp_o0.m, velocity = ConstantVelocity((100.0, 0.0, 0.0)));
+            planet_radius = 3.39e6,
+        )
+        d_cold = local_vdf(exo_cold, x_si)
+        @test d_cold.vdf isa PP.Cold
+        @test mean(d_cold) == SVector(100.0, 0.0, 0.0)
+
+        # Preset masses match PlasmaPopulations.Particle(formula, 0)
+        @test species_mass(mars_si, 1) ≈ PP.Particle("O", 0).m
+        @test species_mass(mars_si, 3) ≈ PP.Particle("H", 0).m
+        @test species_mass(venus_exosphere(), 1) ≈ PP.Particle("CO2", 0).m
+        @test species_mass(comet_exosphere(), 1) ≈ PP.Particle("H2O", 0).m
+        @test species_mass(ganymede_exosphere(), 1) ≈ PP.Particle("O2", 0).m
+
+        # PlasmaPopulations.Population -> PlasmaState (SI Kelvin & scaled code units)
         pp_ion_pop = PP.Population(PP.Proton, PP.BiMaxwellian; T = 10.0, n = 5.0e6, vd_para = -4.0e5)
         ps = PlasmaState(pp_ion_pop)
         @test ps.n ≈ 5.0e6
         @test ps.m ≈ PP.Proton.m
         @test ps.u ≈ SVector(0.0, 0.0, -4.0e5)
         @test ps.T ≈ (10.0 * Exosphere.E_SI) / Exosphere.KB_SI
+        ps_cd = PlasmaState(sc_pp, pp_ion_pop)
+        @test ps_cd.n ≈ 5.0e6 / sc_pp.n0
+        @test ps_cd.T ≈ (10.0 * Exosphere.E_SI) / sc_pp.T0
     end
 
     @testset "Type Stability (@inferred) & Zero-Allocation Hot Paths" begin
@@ -925,9 +938,9 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test (@inferred ep(1.5, 0.2)) isa Float64
         @test (@inferred ep(1.5, 0.2, -0.1)) isa Float64
 
-        pop1 = NeutralPopulation(NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2); temperature = ConstantTemperature(0.01))
-        pop2 = NeutralPopulation(NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0); temperature = ConstantTemperature(0.01))
-        pop3 = NeutralPopulation(NeutralSpecies(; m = 4.0), ChamberlainProfile(50.0, 1.0, 1.5); temperature = ConstantTemperature(0.01))
+        pop1 = NeutralPopulation(ExponentialProfile(100.0, 1.0, 0.2); mass = 16.0, temperature = ConstantTemperature(0.01))
+        pop2 = NeutralPopulation(PowerLawProfile(10.0, 1.0, 2.0); mass = 1.0, temperature = ConstantTemperature(0.01))
+        pop3 = NeutralPopulation(ChamberlainProfile(50.0, 1.0, 1.5); mass = 4.0, temperature = ConstantTemperature(0.01))
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0, half_height = 5.0)
         od_pl = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = false)
         od_ch = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = true)
@@ -986,7 +999,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test _alloc_couple_point!(exo_tup, x_day, ch_pair, ion, 1) == 0
         @test _alloc_integrate_box!(sumN, sumNA, exo_tup, x_day, SVector(0.2, 0.2, 0.2), 0, 1.0) == 0
 
-        pop1b = NeutralPopulation(NeutralSpecies(; m = 1.0), ExponentialProfile(10.0, 1.0, 0.5); temperature = ConstantTemperature(0.01))
+        pop1b = NeutralPopulation(ExponentialProfile(10.0, 1.0, 0.5); mass = 1.0, temperature = ConstantTemperature(0.01))
         exo_vec_hom = ExosphereModel([pop1, pop1b]; planet_radius = 1.0)
         @test (@inferred neutral_density(exo_vec_hom, 1.5)) isa Float64
         @test _alloc_exo_density(exo_vec_hom, 1.5) == 0

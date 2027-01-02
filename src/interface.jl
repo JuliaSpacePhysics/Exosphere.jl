@@ -128,14 +128,6 @@ composite, tabulated, or time-dependent).
 abstract type AbstractNeutralProfile end
 
 """
-    AbstractNeutralVDF
-
-Abstract supertype for neutral particle velocity distribution functions normalized to
-``\\int f(\\mathbf{v})\\,d^3v = 1``.
-"""
-abstract type AbstractNeutralVDF end
-
-"""
     AbstractVelocityModel
 
 Abstract supertype for spatial/temporal neutral bulk velocity models
@@ -353,10 +345,12 @@ or grid index `loc` and optional time `t`.
 function neutral_state end
 
 """
-    local_vdf(model, loc; t = nothing, species = 1, kB = 1) -> AbstractNeutralVDF
+    local_vdf(model::AbstractNeutralModel, loc; t = nothing, species = 1, scale = nothing)
 
-Return the local velocity distribution function of `species` at position or grid index
-`loc` and optional time `t`.
+Return the local velocity distribution of `species` at `loc` as a `PlasmaPopulations.jl`
+`Oriented` distribution (`BiMaxwellian` for `T > 0`, `Cold` for `T == 0`). Requires
+`PlasmaPopulations.jl` to be loaded. For normalized models (`kB == 1`), pass
+`scale::UnitScale` to convert velocities into SI.
 """
 function local_vdf end
 

@@ -1032,55 +1032,47 @@ end
 end
 
 # ------------------------------------------------------------------------------
-# NeutralPopulation (PlasmaPopulations.jl Style: Species + Profile + VDF/Fields)
+# NeutralPopulation (Spatial Profile + Mass + Kinematics + Temperature)
 # ------------------------------------------------------------------------------
 
 """
-    NeutralPopulation(species::NeutralSpecies, profile::AbstractNeutralProfile;
-                      velocity = ZeroVelocity(), temperature = ConstantTemperature(1.0))
-    NeutralPopulation(species::NeutralSpecies, profile::AbstractNeutralProfile,
-                      vdf::AbstractNeutralVDF)
+    NeutralPopulation(profile::AbstractNeutralProfile; mass,
+                      velocity = ZeroVelocity(),
+                      temperature = ConstantTemperature(0.0))
 
-A neutral exosphere population combining a physical [`NeutralSpecies`](@ref), a spatial
-[`AbstractNeutralProfile`](@ref), and either spatially varying `(velocity, temperature)`
-models or a spatially uniform [`AbstractNeutralVDF`](@ref). Fully `isbits` when all
-component types are `isbits`.
+A neutral atmosphere component combining a spatial density [`AbstractNeutralProfile`](@ref),
+particle `mass`, bulk [`AbstractVelocityModel`](@ref), and [`AbstractTemperatureModel`](@ref).
+With `PlasmaPopulations.jl` loaded, `NeutralPopulation(particle, profile; ...)` and
+`NeutralPopulation(scale, particle, profile; ...)` accept a neutral `PlasmaPopulations.Particle`.
 """
 struct NeutralPopulation{
-        S <: NeutralSpecies,
         P <: AbstractNeutralProfile,
-        V <: Union{AbstractVelocityModel, AbstractNeutralVDF},
-        Temp <: Union{AbstractTemperatureModel, Nothing},
+        M <: Real,
+        V <: AbstractVelocityModel,
+        Temp <: AbstractTemperatureModel,
     }
-    species::S
     profile::P
+    mass::M
     velocity::V
     temperature::Temp
 end
 
 function NeutralPopulation(
-        species::S,
         profile::P;
+        mass::Number,
         velocity::V = ZeroVelocity(),
-        temperature::Temp = ConstantTemperature(one(float(typeof(species.m)))),
-    ) where {
-        S <: NeutralSpecies,
-        P <: AbstractNeutralProfile,
-        V <: AbstractVelocityModel,
-        Temp <: AbstractTemperatureModel,
-    }
-    return NeutralPopulation{S, P, V, Temp}(species, profile, velocity, temperature)
-end
-
-function NeutralPopulation(
-        species::S, profile::P, vdf::V,
-    ) where {S <: NeutralSpecies, P <: AbstractNeutralProfile, V <: AbstractNeutralVDF}
-    return NeutralPopulation{S, P, V, Nothing}(species, profile, vdf, nothing)
+        temperature::Union{Nothing, AbstractTemperatureModel} = nothing,
+    ) where {P <: AbstractNeutralProfile, V <: AbstractVelocityModel}
+    m = si_mass(mass)
+    (isfinite(m) && m > zero(m)) ||
+        throw(ArgumentError("NeutralPopulation requires finite mass > 0 (got $mass)"))
+    temp = temperature === nothing ? ConstantTemperature(zero(float(typeof(m)))) : temperature
+    return NeutralPopulation{P, typeof(m), V, typeof(temp)}(profile, m, velocity, temp)
 end
 
 Base.broadcastable(pop::NeutralPopulation) = Ref(pop)
 
-@inline species_mass(pop::NeutralPopulation) = pop.species.m
+@inline species_mass(pop::NeutralPopulation) = pop.mass
 
 @inline neutral_density(pop::NeutralPopulation, r::Real) = neutral_density(pop.profile, r)
 
@@ -1094,57 +1086,13 @@ Base.broadcastable(pop::NeutralPopulation) = Ref(pop)
     local_scale_height(pop.profile, x; t = t)
 
 @inline function neutral_state(
-        pop::NeutralPopulation{S, P, <:AbstractVelocityModel, <:AbstractTemperatureModel},
+        pop::NeutralPopulation,
         x::AbstractVector{<:Real};
         t = nothing,
-        kB::Number = 1,
-    ) where {S, P}
+    )
     xv = _as_svec3(x)
     n = neutral_density(pop.profile, xv; t = t)
     u = neutral_velocity(pop.velocity, xv; t = t)
     T = neutral_temperature(pop.temperature, xv; t = t)
     return NeutralState(n, u, T)
-end
-
-@inline function neutral_state(
-        pop::NeutralPopulation{S, P, <:AbstractNeutralVDF, Nothing},
-        x::AbstractVector{<:Real};
-        t = nothing,
-        kB::Number = 1,
-    ) where {S, P}
-    n = neutral_density(pop.profile, _as_svec3(x); t = t)
-    u = mean(pop.velocity)
-    T = vdf_temperature(pop.species, pop.velocity; kB = kB)
-    return NeutralState(n, u, T)
-end
-
-@inline function local_vdf(
-        pop::NeutralPopulation{S, P, <:AbstractNeutralVDF, Nothing},
-        ::AbstractVector{<:Real};
-        t = nothing,
-        kB::Number = 1,
-    ) where {S, P}
-    return pop.velocity
-end
-
-@inline function local_vdf(
-        pop::NeutralPopulation{S, P, <:AbstractVelocityModel, <:AbstractTemperatureModel},
-        x::AbstractVector{<:Real};
-        t = nothing,
-        kB::Number = 1,
-    ) where {S, P}
-    xv = _as_svec3(x)
-    u = neutral_velocity(pop.velocity, xv; t = t)
-    T = neutral_temperature(pop.temperature, xv; t = t)
-    return _local_vdf_from_uT(pop.species, u, T, kB)
-end
-
-@inline function _local_vdf_from_uT(species::NeutralSpecies, u::SVector{3}, T::Real, kB::Number)
-    if T > zero(T)
-        vth = thermal_speed(species, T; kB = kB)
-        FT = float(promote_type(typeof(vth), eltype(u)))
-        return Maxwellian{FT}(FT(vth), SVector{3, FT}(FT(u[1]), FT(u[2]), FT(u[3])))
-    end
-    FT = float(promote_type(typeof(species.m), eltype(u)))
-    return ColdNeutral{FT}(SVector{3, FT}(FT(u[1]), FT(u[2]), FT(u[3])))
 end

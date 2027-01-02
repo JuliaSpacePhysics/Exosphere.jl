@@ -13,15 +13,18 @@ let
     haser = ExosphereProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
 
     pop1 = NeutralPopulation(
-        NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
+        ExponentialProfile(100.0, 1.0, 0.2);
+        mass = 16.0,
         temperature = ConstantTemperature(0.01),
     )
     pop2 = NeutralPopulation(
-        NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0);
+        PowerLawProfile(10.0, 1.0, 2.0);
+        mass = 1.0,
         temperature = ConstantTemperature(0.01),
     )
     pop3 = NeutralPopulation(
-        NeutralSpecies(; m = 4.0), ChamberlainProfile(50.0, 1.0, 1.5);
+        ChamberlainProfile(50.0, 1.0, 1.5);
+        mass = 4.0,
         temperature = ConstantTemperature(0.01),
     )
 
@@ -37,9 +40,9 @@ let
         chapman = true,
     )
 
-    exo_shadow = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, shadow = sc, inner_radius = 1.0)
-    exo_optical = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_plain, inner_radius = 1.0)
-    exo_chapman = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_chapman, inner_radius = 1.0)
+    exo_shadow = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, shadow = sc, inner_radius = 1.0, kB = 1.0)
+    exo_optical = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_plain, inner_radius = 1.0, kB = 1.0)
+    exo_chapman = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_chapman, inner_radius = 1.0, kB = 1.0)
     exo_tuple = exo_chapman
     exo_ray = ExosphereModel(
         pop1, pop2, pop3;
@@ -47,6 +50,7 @@ let
         attenuation = RayOpticalDepth(;
             cross_sections = (0.05, 0.01, 0.02), s_max = 6.0, planet_radius = 1.0, n_quad = 8,
         ),
+        kB = 1.0,
     )
 
     x_day = SVector{3, Float64}(1.5, 0.0, 0.0)
@@ -108,10 +112,9 @@ let
     ion = PlasmaState(5.0, SVector(-2.0, 0.3, 0.0), 0.1, 16.0)
     channels = (Photoionization(1.0e-6), ResonantChargeExchange(2.0e-3))
     rng = MersenneTwister(123)
-    maxw = Maxwellian(NeutralSpecies(; m = 16.0); T = 0.01)
 
     grid = CartesianNeutralGrid((-2.0, -2.0, -2.0), (0.25, 0.25, 0.25), (17, 17, 17))
-    field_2way = GriddedNeutralField(grid, 3; masses = (16.0, 1.0, 4.0), two_way = true)
+    field_2way = GriddedNeutralField(grid, exo_tuple; two_way = true)
     sample_to_grid!(field_2way, exo_tuple)
 
     SUITE["sources"] = BenchmarkGroup(["sources"])
@@ -133,7 +136,7 @@ let
     SUITE["sources"]["couple_point_2way_cic"] = @benchmarkable couple_point!(
         $field_2way, $x_day, $channels, $ion; species = 1,
     ) setup = reset_sources!($field_2way)
-    SUITE["sources"]["vdf_maxwellian_rand"] = @benchmarkable rand($rng, $maxw)
+    SUITE["sources"]["sample_velocity"] = @benchmarkable sample_velocity($rng, $exo_tuple, $x_day; species = 1)
 
     # 4. Adaptive octree dual-cell box quadrature
     sumN = zeros(3)

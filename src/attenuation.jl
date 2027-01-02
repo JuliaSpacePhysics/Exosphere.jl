@@ -489,18 +489,14 @@ end
 @inline _component_scale_height_3d(p::NeutralPopulation, x::SVector{3}, ::Real, t) =
     local_scale_height(p.profile, x; t = t)
 
-@inline _component_mass(p::NeutralPopulation, ::Type{FT}) where {FT} = FT(p.species.m)
+@inline _component_mass(p::NeutralPopulation, ::Type{FT}) where {FT} = FT(p.mass)
 
 @inline function _component_state(
-        p::NeutralPopulation, Rp::Real, ::Real, x::SVector{3}, r::Real, ::Real, t, kB::Number,
+        p::NeutralPopulation, Rp::Real, ::Real, x::SVector{3}, r::Real, ::Real, t,
     )
-    st = neutral_state(p, x; t = t, kB = kB)
+    st = neutral_state(p, x; t = t)
     r < Rp && return NeutralState(zero(st.n), st.u, st.T)
     return st
-end
-
-@inline function _component_vdf(p::NeutralPopulation, x::SVector{3}, t, kB::Number)
-    return local_vdf(p, x; t = t, kB = kB)
 end
 
 # Zero-closure tuple recursive dispatch helpers (0 heap allocations, GPU-safe)
@@ -537,23 +533,14 @@ end
 
 @inline function _at_state(
         comps::Tuple{C, Vararg}, Rp::Real, inv_Rp::Real, x::SVector{3}, r::Real, inv_r::Real,
-        t, kB::Number, c::Int, idx::Int,
+        t, c::Int, idx::Int,
     ) where {C}
-    idx == c && return _component_state(comps[1], Rp, inv_Rp, x, r, inv_r, t, kB)
-    return _at_state(Base.tail(comps), Rp, inv_Rp, x, r, inv_r, t, kB, c, idx + 1)
+    idx == c && return _component_state(comps[1], Rp, inv_Rp, x, r, inv_r, t)
+    return _at_state(Base.tail(comps), Rp, inv_Rp, x, r, inv_r, t, c, idx + 1)
 end
 @inline _at_state(
-    ::Tuple{}, ::Real, ::Real, ::SVector{3}, ::Real, ::Real, t, ::Number, c::Int, ::Int,
+    ::Tuple{}, ::Real, ::Real, ::SVector{3}, ::Real, ::Real, t, c::Int, ::Int,
 ) = throw(BoundsError((), c))
-
-@inline function _at_vdf(
-        comps::Tuple{C, Vararg}, x::SVector{3}, t, kB::Number, c::Int, idx::Int,
-    ) where {C}
-    idx == c && return _component_vdf(comps[1], x, t, kB)
-    return _at_vdf(Base.tail(comps), x, t, kB, c, idx + 1)
-end
-@inline _at_vdf(::Tuple{}, ::SVector{3}, t, ::Number, c::Int, ::Int) =
-    throw(BoundsError((), c))
 
 @inline function _scale_height_at(
         comps::AbstractVector, ::Union{Nothing, NoAttenuation, ShadowCylinder, RayOpticalDepth},
@@ -725,20 +712,19 @@ end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
+        t = nothing, species::Integer = 1,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
     r = _safe_norm(d)
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    kb = kB === nothing ? exo.kB : kB
-    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kb, Int(species), 1)
+    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, Int(species), 1)
 end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
+        t = nothing, species::Integer = 1,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
@@ -746,26 +732,7 @@ end
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
     p = exo.comps[Int(species)]
-    kb = kB === nothing ? exo.kB : kB
-    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kb)
-end
-
-@inline function local_vdf(
-        exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
-    ) where {FT}
-    xv = _as_svec3(x)
-    kb = kB === nothing ? exo.kB : kB
-    return _at_vdf(exo.comps, xv, t, kb, Int(species), 1)
-end
-
-@inline function local_vdf(
-        exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
-    ) where {FT}
-    xv = _as_svec3(x)
-    kb = kB === nothing ? exo.kB : kB
-    return _component_vdf(exo.comps[Int(species)], xv, t, kb)
+    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t)
 end
 
 # ------------------------------------------------------------------------------

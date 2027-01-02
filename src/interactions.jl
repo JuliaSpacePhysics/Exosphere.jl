@@ -427,7 +427,7 @@ models, `1` for normalized models).
         kB::Union{Nothing, Number} = nothing,
     )
     kb = kB === nothing ? _model_kb(model) : kB
-    ns = neutral_state(model, loc; t = t, species = species, kB = kb)
+    ns = neutral_state(model, loc; t = t, species = species)
     m_n = species_mass(model, species)
     if channels isa NonResonantChargeExchange && product_neutral_species !== nothing
         nr = compute_nonresonant_exchange(channels, plasma, ns, m_n; kB = kb)
@@ -723,6 +723,50 @@ Returns a named tuple `(ion_vel, ena, neutral_delta)` containing:
     )
     return (ion_vel = vn, ena = ena, neutral_delta = MomentSource(zero(FT), dmom, dE))
 end
+
+"""
+    sample_velocity([rng,] state::NeutralState, mass; kB = KB_SI) -> SVector{3}
+    sample_velocity([rng,] model::AbstractNeutralModel, loc; t = nothing, species = 1, kB = nothing) -> SVector{3}
+
+Draw a random neutral velocity from the local isotropic Maxwellian
+``\\mathbf{v} = \\mathbf{u} + \\sqrt{k_B T / m}\\,\\boldsymbol{\\xi}`` with
+``\\boldsymbol{\\xi} \\sim \\mathcal{N}(\\mathbf{0}, I)``. Returns `state.u` when
+`state.T <= 0`. When called on a `model`, defaults `kB` to `model`'s thermal convention.
+"""
+@inline function sample_velocity(
+        rng::AbstractRNG, state::NeutralState, mass::Real;
+        kB::Union{Nothing, Number} = nothing,
+    )
+    FT = float(promote_type(eltype(state.u), typeof(state.T), typeof(mass)))
+    u = SVector{3, FT}(FT(state.u[1]), FT(state.u[2]), FT(state.u[3]))
+    state.T <= zero(state.T) && return u
+    kb = _resolve_kb(kB, one(FT))
+    σ = sqrt((kb * FT(state.T)) / FT(mass))
+    return SVector{3, FT}(
+        u[1] + σ * randn(rng, FT),
+        u[2] + σ * randn(rng, FT),
+        u[3] + σ * randn(rng, FT),
+    )
+end
+
+@inline sample_velocity(
+    state::NeutralState, mass::Real; kB::Union{Nothing, Number} = nothing,
+) = sample_velocity(Random.default_rng(), state, mass; kB = kB)
+
+@inline function sample_velocity(
+        rng::AbstractRNG, model::AbstractNeutralModel, loc;
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
+    )
+    ns = neutral_state(model, loc; t = t, species = species)
+    m = species_mass(model, species)
+    kb = kB === nothing ? _model_kb(model) : kB
+    return sample_velocity(rng, ns, m; kB = kb)
+end
+
+@inline sample_velocity(
+    model::AbstractNeutralModel, loc;
+    t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
+) = sample_velocity(Random.default_rng(), model, loc; t = t, species = species, kB = kB)
 
 """
     sputtering_flux(ion_flux::Number, yield::Number)

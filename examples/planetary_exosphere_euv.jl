@@ -15,18 +15,18 @@ function run_planetary_exosphere_euv(;
     )
     # 3-component Mars-like exosphere in planetary radius units (R_p = 1.0), Sun along +x
     pop_o = NeutralPopulation(
-        NeutralSpecies(; m = 16.0),
         ExponentialProfile(120.0, 1.0, 0.18);
+        mass = 16.0,
         temperature = ConstantTemperature(0.01),
     )
     pop_h = NeutralPopulation(
-        NeutralSpecies(; m = 1.0),
         PowerLawProfile(12.0, 1.0, 2.0);
+        mass = 1.0,
         temperature = ConstantTemperature(0.01),
     )
     pop_he = NeutralPopulation(
-        NeutralSpecies(; m = 4.0),
         ChamberlainProfile(35.0, 1.0, 1.8);
+        mass = 4.0,
         temperature = ConstantTemperature(0.01),
     )
 
@@ -40,6 +40,7 @@ function run_planetary_exosphere_euv(;
         planet_radius = 1.0,
         optical_depth = od,
         inner_radius = 1.0,
+        kB = 1.0,
     )
 
     # Panel 1: Radial neutral density profiles

@@ -11,7 +11,6 @@ Exosphere
 ```@docs
 AbstractNeutralModel
 AbstractNeutralProfile
-AbstractNeutralVDF
 AbstractVelocityModel
 AbstractTemperatureModel
 AbstractAttenuation
@@ -29,6 +28,7 @@ NeutralParticle
 neutral_state
 local_vdf
 species_mass
+sample_velocity
 deposit_neutral_source!
 deposit_neutral_particle!
 reset_sources!
@@ -38,20 +38,6 @@ UnitScale
 to_code_units
 from_code_units
 strip_units
-```
-
-## Neutral Species & Velocity Distribution Functions
-
-```@docs
-NeutralSpecies
-atomic_mass
-ColdNeutral
-Maxwellian
-BiMaxwellianNeutral
-pdf
-thermal_speed
-vdf_temperature
-temperature_perp_para
 ```
 
 ## Neutral Density Profiles, Kinematics & Populations

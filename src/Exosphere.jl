@@ -13,13 +13,9 @@ using MuladdMacro: @muladd
 using PrecompileTools: @compile_workload, @setup_workload
 import Random
 using Random: AbstractRNG, randn
-using StaticArrays: SMatrix, SVector
-import Statistics
-using Statistics: mean
+using StaticArrays: SVector
 
 include("interface.jl")
-include("species.jl")
-include("vdf.jl")
 include("profiles.jl")
 include("attenuation.jl")
 include("sources.jl")
@@ -29,20 +25,15 @@ include("quadrature.jl")
 include("presets.jl")
 
 # Core interfaces, traits, states & scaling
-export AbstractNeutralModel, AbstractNeutralProfile, AbstractNeutralVDF
+export AbstractNeutralModel, AbstractNeutralProfile
 export AbstractVelocityModel, AbstractTemperatureModel, AbstractAttenuation
 export AbstractInteractionChannel, AbstractNeutralGrid
 export AbstractCouplingMode, OneWayCoupling, TwoWayCoupling, coupling_mode
 export NeutralState, PlasmaState, MomentSource, CoupledExchange, NeutralParticle
-export neutral_state, local_vdf, species_mass
+export neutral_state, local_vdf, species_mass, sample_velocity
 export deposit_neutral_source!, deposit_neutral_particle!, reset_sources!
 export neutral_sources, neutral_particles
 export UnitScale, to_code_units, from_code_units, strip_units
-
-# Neutral species & VDFs (PlasmaPopulations.jl style)
-export NeutralSpecies, atomic_mass
-export ColdNeutral, Maxwellian, BiMaxwellianNeutral
-export pdf, thermal_speed, vdf_temperature, temperature_perp_para
 
 # Profiles, kinematics & populations
 export ExponentialProfile, PowerLawProfile, ChamberlainProfile
@@ -113,14 +104,13 @@ end
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0)
         _ = shadow_factor(sc, -1.5, 0.0, 0.0)
 
-        sp_o = NeutralSpecies(; m = 16.0)
         pop_o = NeutralPopulation(
-            sp_o,
             ExponentialProfile(100.0, 1.0, 0.2);
+            mass = 16.0,
             temperature = ConstantTemperature(0.01),
         )
         od_s = OpticalDepth(; cross_sections = (0.05,), chapman = true)
-        exo_s = ExosphereModel(pop_o; planet_radius = 1.0, optical_depth = od_s)
+        exo_s = ExosphereModel(pop_o; planet_radius = 1.0, optical_depth = od_s, kB = 1.0)
         n = neutral_density(exo_s, 1.5)
         att = photo_attenuation(exo_s, SVector(1.5, 0.0, 0.0), 1.5)
         _ = photoionization_rate(1.0e-6, n, att)
