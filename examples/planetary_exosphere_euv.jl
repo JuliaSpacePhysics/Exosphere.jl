@@ -17,17 +17,17 @@ function run_planetary_exosphere_euv(;
     pop_o = NeutralPopulation(
         ExponentialProfile(120.0, 1.0, 0.18);
         mass = 16.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
     pop_h = NeutralPopulation(
         PowerLawProfile(12.0, 1.0, 2.0);
         mass = 1.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
     pop_he = NeutralPopulation(
         ChamberlainProfile(35.0, 1.0, 1.8);
         mass = 4.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
 
     od = OpticalDepth(;
@@ -63,7 +63,7 @@ function run_planetary_exosphere_euv(;
         pos = SVector{3, Float64}(x, y, 0.0)
         a = photo_attenuation(exo, pos, r)
         n = neutral_density(exo, r)
-        q = photoionization_rate(nu_photo, n, a)
+        q = Exosphere.photoionization_rate(nu_photo, n, a)
         atten[i, j] = a
         log10_q[i, j] = log10(max(q, 1.0e-14))
     end

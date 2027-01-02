@@ -6,131 +6,49 @@
 Exosphere
 ```
 
-## Core Interfaces, Coupling Traits & State Containers
+## Neutral Environments & Profiles
 
 ```@docs
-AbstractNeutralModel
-AbstractNeutralProfile
-AbstractVelocityModel
-AbstractTemperatureModel
-AbstractAttenuation
-AbstractInteractionChannel
-AbstractNeutralGrid
-AbstractCouplingMode
-OneWayCoupling
-TwoWayCoupling
-coupling_mode
-NeutralState
-PlasmaState
-MomentSource
-CoupledExchange
-NeutralParticle
-neutral_state
-local_vdf
-species_mass
-sample_velocity
-deposit_neutral_source!
-deposit_neutral_particle!
-reset_sources!
-neutral_sources
-neutral_particles
-UnitScale
-to_code_units
-from_code_units
-strip_units
-```
-
-## Neutral Density Profiles, Kinematics & Populations
-
-```@docs
+NeutralPopulation
+ExosphereModel
 ExponentialProfile
 PowerLawProfile
 ChamberlainProfile
-KineticChamberlainProfile
-chamberlain_partition
-jeans_escape_flux
-ExosphereProfile
-neutral_density
-local_scale_height
 DayNightProfile
 PlumeProfile
 CompositeProfile
 TabulatedRadialProfile
-TimeDependentProfile
-ZeroVelocity
 ConstantVelocity
 CorotationVelocity
 RadialOutflowVelocity
 ConstantTemperature
 DayNightTemperature
-neutral_velocity
-neutral_temperature
-NeutralPopulation
 ```
 
-## Multi-Component Exosphere & EUV Attenuation
+## Queries & EUV Attenuation
 
 ```@docs
-NoAttenuation
+neutral_density
+neutral_state
+photo_attenuation
 ShadowCylinder
 OpticalDepth
 RayOpticalDepth
-ExosphereModel
-in_shadow
-shadow_factor
-n_components
-chapman_function
-photo_attenuation
 ```
 
-## Ion–Neutral Source Rates & Conservative Interactions
+## Plasma Interactions & Velocity Sampling
 
 ```@docs
-photoionization_rate
-charge_exchange_rate
-effective_relative_speed
+PlasmaState
 Photoionization
 ElectronImpactIonization
 ResonantChargeExchange
 NonResonantChargeExchange
-NonResonantExchange
 ElasticCollision
 Recombination
 compute_exchange
-compute_nonresonant_exchange
 couple_point!
-LindsayStebbingsCX
-lindsay_stebbings_cx
-VoronovIonization
-voronov_ionization
-SchunkNagyMomentumTransfer
-schunk_nagy_momentum_transfer
-collision_probability
-particle_charge_exchange_rate
-photoionization_creation_weight
-charge_exchange_collision
-sputtering_flux
-```
-
-## Structured Grids & Two-Way Dynamic Neutral Fields
-
-```@docs
-CartesianNeutralGrid
-SphericalNeutralGrid
-cell_center
-cell_volume
-NeutralSourceBuffer
-NeutralParticleBuffer
-merge_sources!
-active_particles
-GriddedNeutralField
-sample_to_grid!
-```
-
-## Adaptive Box Quadrature
-
-```@docs
-integrate_exosphere_box!
+sample_velocity
 ```
 
 ## Planetary & Cometary Presets
@@ -141,11 +59,97 @@ venus_exosphere
 earth_exosphere
 comet_exosphere
 ganymede_exosphere
+UnitScale
 ```
 
-## Public Constants & Low-Level Hooks
+## Qualified Public API
+
+The symbols below are public (not exported) and accessed as `Exosphere.<name>`.
+
+### Specialized Profiles, Physics & Queries
 
 ```@docs
+Exosphere.KineticChamberlainProfile
+Exosphere.TimeDependentProfile
+Exosphere.ExosphereProfile
+Exosphere.ZeroVelocity
+Exosphere.NoAttenuation
+Exosphere.species_mass
+Exosphere.n_components
+Exosphere.local_scale_height
+Exosphere.neutral_velocity
+Exosphere.neutral_temperature
+Exosphere.local_vdf
+Exosphere.in_shadow
+Exosphere.shadow_factor
+Exosphere.chapman_function
+Exosphere.chamberlain_partition
+Exosphere.jeans_escape_flux
+```
+
+### Rates, Empirical Fits & Kinetic Helpers
+
+```@docs
+Exosphere.photoionization_rate
+Exosphere.charge_exchange_rate
+Exosphere.effective_relative_speed
+Exosphere.compute_nonresonant_exchange
+Exosphere.LindsayStebbingsCX
+Exosphere.lindsay_stebbings_cx
+Exosphere.VoronovIonization
+Exosphere.voronov_ionization
+Exosphere.SchunkNagyMomentumTransfer
+Exosphere.schunk_nagy_momentum_transfer
+Exosphere.collision_probability
+Exosphere.particle_charge_exchange_rate
+Exosphere.photoionization_creation_weight
+Exosphere.charge_exchange_collision
+Exosphere.sputtering_flux
+```
+
+### Structured Grids, Feedback & Quadrature
+
+```@docs
+Exosphere.CartesianNeutralGrid
+Exosphere.SphericalNeutralGrid
+Exosphere.cell_center
+Exosphere.cell_volume
+Exosphere.GriddedNeutralField
+Exosphere.sample_to_grid!
+Exosphere.reset_sources!
+Exosphere.neutral_sources
+Exosphere.neutral_particles
+Exosphere.deposit_neutral_source!
+Exosphere.deposit_neutral_particle!
+Exosphere.active_particles
+Exosphere.merge_sources!
+Exosphere.push_particle!
+Exosphere.integrate_exosphere_box!
+```
+
+### State Types & Abstract Interfaces
+
+```@docs
+Exosphere.AbstractNeutralModel
+Exosphere.AbstractNeutralProfile
+Exosphere.AbstractVelocityModel
+Exosphere.AbstractTemperatureModel
+Exosphere.AbstractAttenuation
+Exosphere.AbstractInteractionChannel
+Exosphere.AbstractNeutralGrid
+Exosphere.NeutralState
+Exosphere.MomentSource
+Exosphere.CoupledExchange
+Exosphere.NonResonantExchange
+Exosphere.NeutralParticle
+```
+
+### Unit Conversion & Physical Constants
+
+```@docs
+Exosphere.to_code_units
+Exosphere.from_code_units
+Exosphere.strip_units
 Exosphere.U_SI
 Exosphere.MP_SI
 Exosphere.ME_SI
@@ -159,5 +163,4 @@ Exosphere.si_temperature
 Exosphere.si_energy
 Exosphere.si_cross_section
 Exosphere.si_frequency
-Exosphere.push_particle!
 ```

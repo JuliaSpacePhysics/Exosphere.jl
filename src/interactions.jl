@@ -2,6 +2,28 @@
 # Conservative Charge-Neutral Interactions, Kinetic Kernels & Coupling Entry Point
 # ==============================================================================
 
+"""
+    photoionization_rate(nu_photo::Number, neutral_n::Number, atten::Number = 1)
+
+Local volumetric photoionization production rate `nu_photo * neutral_n * atten`.
+"""
+@inline function photoionization_rate(
+        nu_photo::Number, neutral_n::Number, atten::Number = 1,
+    )
+    return nu_photo * neutral_n * atten
+end
+
+"""
+    charge_exchange_rate(sigma_cx::Number, ion_n::Number, neutral_n::Number, v_rel::Number)
+
+Local resonant charge-exchange collision rate `sigma_cx * ion_n * neutral_n * v_rel`.
+"""
+@inline function charge_exchange_rate(
+        sigma_cx::Number, ion_n::Number, neutral_n::Number, v_rel::Number,
+    )
+    return sigma_cx * ion_n * neutral_n * v_rel
+end
+
 Base.broadcastable(ch::AbstractInteractionChannel) = Ref(ch)
 
 @inline _eval_rate_coeff(c::Number, ::Number) = c
@@ -177,8 +199,8 @@ Recombination(alpha_rec; E_rad::Union{Nothing, Number} = nothing) =
     compute_exchange(channel, plasma::PlasmaState, neutral::NeutralState, m_n;
                      atten = 1, n_e = plasma.n, T_e = plasma.T, kB = KB_SI) -> CoupledExchange
 
-Evaluate paired conservative plasma and neutral volumetric [`MomentSource`](@ref) terms for
-one [`AbstractInteractionChannel`](@ref) or a `Tuple` of channels.
+Evaluate paired conservative plasma and neutral volumetric `MomentSource` terms for
+one interaction channel or a `Tuple` of channels.
 """
 @inline @muladd function compute_exchange(
         ch::Photoionization,
@@ -405,12 +427,13 @@ end
 """
     couple_point!(model::AbstractNeutralModel, loc, channels, plasma::PlasmaState;
                   x = loc, t = nothing, species = 1, n_e = plasma.n, T_e = plasma.T,
-                  kB = nothing) -> MomentSource
+                  source_volume = nothing, kB = nothing) -> MomentSource
 
 Query `model` at location `loc` (spatial 3-vector or grid `CartesianIndex`), evaluate
-`channels` (one [`AbstractInteractionChannel`](@ref) or a `Tuple` of channels), deposit the
+`channels` (one interaction channel or a `Tuple` of channels), deposit the
 conservative neutral feedback into `model` when enabled, and return the plasma
-[`MomentSource`](@ref). Defaults `kB` to `model`'s thermal convention (`KB_SI` for SI
+`MomentSource`. Pass `source_volume` on nonuniform grids to conserve volume-integrated
+sources during CIC deposition. Defaults `kB` to `model`'s thermal convention (`KB_SI` for SI
 models, `1` for normalized models).
 """
 @inline function couple_point!(
@@ -424,6 +447,7 @@ models, `1` for normalized models).
         product_neutral_species::Union{Nothing, Integer} = nothing,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
+        source_volume::Union{Nothing, Real} = nothing,
         kB::Union{Nothing, Number} = nothing,
     )
     kb = kB === nothing ? _model_kb(model) : kB
@@ -431,8 +455,11 @@ models, `1` for normalized models).
     m_n = species_mass(model, species)
     if channels isa NonResonantChargeExchange && product_neutral_species !== nothing
         nr = compute_nonresonant_exchange(channels, plasma, ns, m_n; kB = kb)
-        deposit_neutral_source!(model, loc, nr.neutral_loss, species)
-        deposit_neutral_source!(model, loc, nr.neutral_gain, Int(product_neutral_species))
+        deposit_neutral_source!(model, loc, nr.neutral_loss, species; source_volume = source_volume)
+        deposit_neutral_source!(
+            model, loc, nr.neutral_gain, Int(product_neutral_species);
+            source_volume = source_volume,
+        )
         return (ion_loss = nr.ion_loss, ion_gain = nr.ion_gain)
     end
     att = _needs_attenuation(typeof(channels)) ?
@@ -440,7 +467,7 @@ models, `1` for normalized models).
     ex = compute_exchange(
         channels, plasma, ns, m_n; atten = att, n_e = n_e, T_e = T_e, kB = kb,
     )
-    deposit_neutral_source!(model, loc, ex.neutral, species)
+    deposit_neutral_source!(model, loc, ex.neutral, species; source_volume = source_volume)
     return ex.plasma
 end
 

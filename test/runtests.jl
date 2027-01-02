@@ -2,6 +2,22 @@ using Adapt: Adapt
 using Aqua: Aqua
 using ExplicitImports: check_no_implicit_imports, check_no_stale_explicit_imports
 using Exosphere
+using Exosphere: AbstractAttenuation, AbstractInteractionChannel, AbstractNeutralGrid,
+    AbstractNeutralModel, AbstractNeutralProfile, AbstractTemperatureModel,
+    AbstractVelocityModel, CartesianNeutralGrid, ConstantTemperature, ConstantVelocity,
+    CoupledExchange, GriddedNeutralField, HaserProfile, KineticChamberlainProfile, LindsayStebbingsCX, MomentSource,
+    NeutralParticle, NeutralParticleBuffer, NeutralSourceBuffer, NeutralState,
+    NoAttenuation, NonResonantExchange, SchunkNagyMomentumTransfer, SphericalNeutralGrid,
+    TimeDependentProfile, VoronovIonization, ZeroVelocity, active_particles, cell_center,
+    cell_volume, chamberlain_partition, chapman_function, charge_exchange_collision,
+    charge_exchange_rate, collision_probability, compute_nonresonant_exchange,
+    deposit_neutral_particle!, deposit_neutral_source!, effective_relative_speed,
+    from_code_units, in_shadow, integrate_exosphere_box!, jeans_escape_flux,
+    lindsay_stebbings_cx, local_scale_height, merge_sources!, n_components,
+    neutral_particles, neutral_sources, neutral_temperature, neutral_velocity,
+    particle_charge_exchange_rate, photoionization_creation_weight, photoionization_rate,
+    reset_sources!, sample_to_grid!, schunk_nagy_momentum_transfer, shadow_factor,
+    species_mass, sputtering_flux, strip_units, to_code_units, voronov_ionization
 using ForwardDiff: ForwardDiff
 using LinearAlgebra: dot, norm
 import PlasmaPopulations as PP
@@ -161,11 +177,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test_throws ArgumentError ChamberlainProfile(1.0, 0.0, 2.0)
         @test_throws ArgumentError ChamberlainProfile(1.0, 1.0, Inf)
 
-        @test_throws ArgumentError ExosphereProfile(; n0 = -1.0)
-        @test_throws ArgumentError ExosphereProfile(; r0 = 0.0)
-        @test_throws ArgumentError ExosphereProfile(; H = 0.0)
-        @test_throws ArgumentError ExosphereProfile(; power = -1.0)
-        @test_throws ArgumentError ExosphereProfile(; center = (NaN, 0.0, 0.0))
+        @test_throws ArgumentError HaserProfile(; n0 = -1.0)
+        @test_throws ArgumentError HaserProfile(; r0 = 0.0)
+        @test_throws ArgumentError HaserProfile(; H = 0.0)
+        @test_throws ArgumentError HaserProfile(; power = -1.0)
+        @test_throws ArgumentError HaserProfile(; center = (NaN, 0.0, 0.0))
 
         # Clamping at r <= r0 and H = Inf exponential limit
         exp_inf = ExponentialProfile(5.0, 1.0, Inf)
@@ -177,7 +193,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test neutral_density(pl, 0.8) == 7.0
         ch = ChamberlainProfile(7.0, 1.5, 2.0)
         @test neutral_density(ch, 0.8) == 7.0
-        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.5, H = 0.5, power = 2.0)
+        ep = HaserProfile(; n0 = 4.0, r0 = 1.5, H = 0.5, power = 2.0)
         @test ep(1.0) == 4.0
         @test local_scale_height(ep, 2.0) ≈ inv(2.0 / 2.0 + inv(0.5))
 
@@ -221,8 +237,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         # Unattenuated ExosphereModel & BoundsError
         exo_plain = ExosphereModel([p1]; planet_radius = 1.0)
         @test photo_attenuation(exo_plain, SVector(-2.0, 0.0, 0.0), 2.0) == 1.0
-        @test exo_plain.shadow === nothing
-        @test exo_plain.optical === nothing
+        @test exo_plain.attenuation isa NoAttenuation
         @test_throws BoundsError local_scale_height(exo_plain, 1.5; species = 0)
         @test_throws BoundsError local_scale_height(exo_plain, 1.5; species = 2)
 
@@ -241,7 +256,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         exo_custom = ExosphereModel(p1, p2; planet_radius = 1.0, optical_depth = od_custom)
         @test local_scale_height(exo_custom, 2.0; species = 1) ≈ 0.4
         @test local_scale_height(exo_custom, 2.0; species = 2) ≈ 1.0
-        @test exo_custom.optical.chapman_component == 2
+        @test exo_custom.attenuation.chapman_component == 2
 
         # Non-Chapman grazing shadow, tau_cutoff, and chapman_tau_max branches
         od_cut = OpticalDepth(;
@@ -324,13 +339,13 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test local_scale_height(ch_p, 2.0) ≈ 2.0
         @test _alloc_neutral_density(ch_p, 2.0) == 0
 
-        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
+        ep = HaserProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0), power = 0.0)
         @test ep(1.0) ≈ 4.0
         @test ep(2.5, 0.0) ≈ 4.0 * exp(-1.0)
         @test ep(1.0, 0.3, 0.4) ≈ 4.0
         @test _alloc_exosphere_profile(ep, 1.5, 0.2, -0.1) == 0
 
-        haser = ExosphereProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
+        haser = HaserProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
         @test haser(3.0, 0.0, 0.0) ≈ 1.0
     end
 
@@ -376,11 +391,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test_throws ArgumentError NeutralPopulation(ExponentialProfile(10.0, 1.0, 0.5); mass = -1.0)
         @test_throws ArgumentError NeutralPopulation(ExponentialProfile(10.0, 1.0, 0.5); mass = 0.0)
 
-        # Default temperature is cold (0.0) matching mass precision
+        # Default temperature is cold (0.0) matching mass precision; plain velocity/temperature accepted
         pop_cold = NeutralPopulation(
             ExponentialProfile(10.0, 1.0, 0.5);
             mass = 16.0,
-            velocity = ConstantVelocity((1.0, -2.0, 0.5)),
+            velocity = (1.0, -2.0, 0.5),
         )
         @test isbits(pop_cold)
         @test species_mass(pop_cold) == 16.0
@@ -397,8 +412,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         pop_warm = NeutralPopulation(
             ExponentialProfile(10.0, 1.0, 0.5);
             mass = 16.0,
-            velocity = ConstantVelocity((1.0, 0.5, -0.25)),
-            temperature = ConstantTemperature(0.08),
+            velocity = (1.0, 0.5, -0.25),
+            temperature = 0.08,
         )
         exo_warm = ExosphereModel(pop_warm; planet_radius = 1.0, kB = 1.0)
         @test _alloc_sample_velocity(rng, exo_warm, SVector(1.5, 0.0, 0.0), 1) == 0
@@ -491,7 +506,6 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         od_s = OpticalDepth(; cross_sections = (0.05, 0.01), chapman = true)
         exo_s = ExosphereModel(pop_o, pop_h; planet_radius = 1.0, optical_depth = od_s, kB = 1.0)
         @test isbits(exo_s)
-        @test coupling_mode(exo_s) === OneWayCoupling()
         @test n_components(exo_s) == 2
         @test species_mass(exo_s, 1) == 16.0
         @test species_mass(exo_s, 2) == 1.0
@@ -665,10 +679,19 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test cell_center(grid3, CartesianIndex(1, 1, 1)) == SVector(-2.0, -2.0, -2.0)
 
         field_1way = GriddedNeutralField(grid3, 1; masses = (16.0,), two_way = false, background = exo, kB = 1.0)
-        @test coupling_mode(field_1way) === OneWayCoupling()
         @test neutral_sources(field_1way) === nothing
         @test neutral_particles(field_1way) === nothing
         sample_to_grid!(field_1way, exo)
+
+        # Particle-only feedback (no moment source buffer) works independently
+        field_ponly = GriddedNeutralField(grid3, 1; masses = (16.0,), two_way = false, particle_capacity = 8, kB = 1.0)
+        @test neutral_sources(field_ponly) === nothing
+        @test neutral_particles(field_ponly) !== nothing
+        deposit_neutral_source!(field_ponly, SVector(1.0, 0.0, 0.0), MomentSource(1.0, (0.0, 0.0, 0.0), 0.0), 1)
+        deposit_neutral_particle!(field_ponly, NeutralParticle((1.0, 0.0, 0.0), (0.0, 0.0, 0.0), 16.0, 1.0, 1))
+        @test length(active_particles(neutral_particles(field_ponly))) == 1
+        reset_sources!(field_ponly)
+        @test isempty(active_particles(neutral_particles(field_ponly)))
         # Mismatched kB or mass rejected by sample_to_grid!
         field_bad_kb = GriddedNeutralField(grid3, 1; masses = (16.0,))
         @test_throws ArgumentError sample_to_grid!(field_bad_kb, exo)
@@ -688,7 +711,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             particle_capacity = 16,
             attenuation = rod,
         )
-        @test coupling_mode(field_2way) === TwoWayCoupling()
+        @test neutral_sources(field_2way) !== nothing
+        @test neutral_particles(field_2way) !== nothing
         sample_to_grid!(field_2way, exo)
 
         # Couple at arbitrary off-grid point & verify exact CIC conservation
@@ -757,7 +781,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         exp_p = ExponentialProfile(100.0, 1.0, 0.25)
         pl_p = PowerLawProfile(10.0, 1.0, 2.0)
         ch_p = ChamberlainProfile(50.0, 1.0, 2.0)
-        ep = ExosphereProfile(; n0 = 10.0, r0 = 1.0, H = 0.5, power = 1.0)
+        ep = HaserProfile(; n0 = 10.0, r0 = 1.0, H = 0.5, power = 1.0)
         plume = PlumeProfile(;
             n0 = 20.0, origin = (0.0, 0.0, -1.0), axis = (0.0, 0.0, -1.0),
             r0 = 0.1, H = 0.5, k = 2.0, opening_angle = 0.4,
@@ -874,31 +898,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test species_mass(pop_n_cd) ≈ pp_o0.m / sc_pp.m0
         @test_throws ArgumentError NeutralPopulation(sc_pp, PP.Proton, ExponentialProfile(1.0, 1.0, 0.1))
 
-        # local_vdf returns PlasmaPopulations.Oriented(BiMaxwellian/Cold) in SI m/s
-        mars_si = mars_exosphere()
-        mars_cd = mars_exosphere(; scale = sc_pp)
-        x_si = SVector(3.39e6 + 4.0e5, 0.0, 0.0)
-        x_cd = x_si / sc_pp.L0
-        d_si = local_vdf(mars_si, x_si; species = 1)
-        @test d_si isa PP.Oriented
-        @test mean(d_si) == SVector(0.0, 0.0, 0.0)
-        @test cov(d_si)[1, 1] ≈ (Exosphere.KB_SI * 200.0) / species_mass(mars_si, 1)
-        # Normalized model requires scale for physical PP VDF
-        @test_throws ArgumentError local_vdf(mars_cd, x_cd; species = 1)
-        d_from_cd = local_vdf(mars_cd, x_cd; species = 1, scale = sc_pp)
-        @test cov(d_from_cd)[1, 1] ≈ cov(d_si)[1, 1]
-        @test mean(d_from_cd) ≈ mean(d_si)
-
-        # Cold model -> PP.Oriented(PP.Cold)
-        exo_cold = ExosphereModel(
-            NeutralPopulation(ExponentialProfile(1.0e12, 3.39e6, 2.0e5); mass = pp_o0.m, velocity = ConstantVelocity((100.0, 0.0, 0.0)));
-            planet_radius = 3.39e6,
-        )
-        d_cold = local_vdf(exo_cold, x_si)
-        @test d_cold.vdf isa PP.Cold
-        @test mean(d_cold) == SVector(100.0, 0.0, 0.0)
-
         # Preset masses match PlasmaPopulations.Particle(formula, 0)
+        mars_si = mars_exosphere()
         @test species_mass(mars_si, 1) ≈ PP.Particle("O", 0).m
         @test species_mass(mars_si, 3) ≈ PP.Particle("H", 0).m
         @test species_mass(venus_exosphere(), 1) ≈ PP.Particle("CO2", 0).m
@@ -933,7 +934,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             @test neutral_density(pk, 2.0) ≈ 8.0 * 0.5^k
         end
 
-        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
+        ep = HaserProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0), power = 0.0)
         @test (@inferred ep(1.5)) isa Float64
         @test (@inferred ep(1.5, 0.2)) isa Float64
         @test (@inferred ep(1.5, 0.2, -0.1)) isa Float64
@@ -1161,8 +1162,20 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         sg3 = SphericalNeutralGrid(r_edg; ntheta = 10, nphi = 16)
         @test sum(cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16))) ≈ v_exact rtol = 1.0e-12
 
-        gf_sv = GriddedNeutralField(sg3, 1; masses = (16.0,), two_way = true)
+        gf_sv = GriddedNeutralField(sg3, 1; masses = (16.0,), two_way = true, kB = 1.0)
+        fill!(gf_sv.n, 50.0)
+        fill!(gf_sv.T, 0.02)
         v_src = 0.25
+        ion_sv = PlasmaState(4.0, SVector(-2.0, 0.3, 0.0), 0.1, 16.0)
+        psrc_sv = couple_point!(
+            gf_sv, SVector(1.5, 0.6, 0.4), (Photoionization(1.0e-5), ResonantChargeExchange(2.0e-3)),
+            ion_sv; species = 1, source_volume = v_src,
+        )
+        tot_dn_sv = sum(gf_sv.sources.dn[I, 1] * cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16)))
+        tot_dE_sv = sum(gf_sv.sources.dE[I, 1] * cell_volume(sg3, I) for I in CartesianIndices((length(r_edg), 10, 16)))
+        @test isapprox(tot_dn_sv, -psrc_sv.dn * v_src; rtol = 1.0e-12)
+        @test isapprox(tot_dE_sv, -psrc_sv.dE * v_src; rtol = 1.0e-12)
+        reset_sources!(gf_sv)
         src_test = MomentSource(-2.5, SVector(1.2, -0.8, 0.5), -3.7)
         x_dep = SVector(1.43, 0.57, -0.31)
         deposit_neutral_source!(gf_sv, x_dep, src_test, 1; source_volume = v_src)

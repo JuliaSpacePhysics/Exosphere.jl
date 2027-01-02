@@ -1,8 +1,8 @@
 module ExospherePlasmaPopulationsExt
 
 import Exosphere
-using Exosphere: AbstractNeutralModel, AbstractNeutralProfile, E_SI, KB_SI,
-    NeutralPopulation, PlasmaState, UnitScale, _model_kb, neutral_state, species_mass
+using Exosphere: AbstractNeutralProfile, E_SI, KB_SI, NeutralPopulation, PlasmaState,
+    UnitScale
 import PlasmaPopulations as PP
 using StaticArrays: SVector
 
@@ -26,37 +26,6 @@ function Exosphere.NeutralPopulation(
         ArgumentError("NeutralPopulation(scale, p::PlasmaPopulations.Particle, ...) requires q == 0 (got q = $(p.q))")
     )
     return NeutralPopulation(profile; mass = FT(p.m / scale.m0), kw...)
-end
-
-# ------------------------------------------------------------------------------
-# Exosphere.AbstractNeutralModel -> PlasmaPopulations.Oriented VDF (SI m/s)
-# ------------------------------------------------------------------------------
-
-function Exosphere.local_vdf(
-        model::AbstractNeutralModel,
-        loc;
-        t = nothing,
-        species::Integer = 1,
-        scale::Union{Nothing, UnitScale} = nothing,
-    )
-    kb = _model_kb(model)
-    if scale === nothing && !isapprox(Float64(kb), KB_SI; rtol = 1.0e-5)
-        throw(
-            ArgumentError(
-                "local_vdf: normalized model (kB = $kb) requires `scale::UnitScale` to construct a physical PlasmaPopulations VDF",
-            )
-        )
-    end
-    ns = neutral_state(model, loc; t = t, species = species)
-    m = species_mass(model, species)
-    v_scale = scale === nothing ? one(float(eltype(ns.u))) : scale.v0
-    u_si = SVector{3}(ns.u[1] * v_scale, ns.u[2] * v_scale, ns.u[3] * v_scale)
-    axis = SVector(zero(eltype(u_si)), zero(eltype(u_si)), one(eltype(u_si)))
-    if ns.T <= zero(ns.T)
-        return PP.Oriented(PP.Cold(), axis; u = u_si)
-    end
-    vth_si = sqrt((2 * kb * ns.T) / m) * v_scale
-    return PP.Oriented(PP.BiMaxwellian(; vth = vth_si), axis; u = u_si)
 end
 
 # ------------------------------------------------------------------------------

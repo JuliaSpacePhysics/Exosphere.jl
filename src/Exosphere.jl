@@ -1,10 +1,9 @@
 """
     Exosphere
 
-Standalone, zero-allocation planetary neutral exosphere models, `PlasmaPopulations.jl`-style
-neutral species and VDFs, EUV shadow and optical-depth/Chapman/ray attenuation, conservative
-one-way and two-way charge–neutral interaction kernels, structured neutral field containers,
-and adaptive dual-cell box quadrature.
+Planetary, lunar, and cometary neutral exosphere models, solar EUV attenuation,
+charge–neutral plasma interaction kernels, structured neutral grids, and adaptive
+cell-averaged box quadrature.
 """
 module Exosphere
 
@@ -18,88 +17,87 @@ using StaticArrays: SVector
 include("interface.jl")
 include("profiles.jl")
 include("attenuation.jl")
-include("sources.jl")
 include("interactions.jl")
 include("fields.jl")
 include("quadrature.jl")
 include("presets.jl")
 
-# Core interfaces, traits, states & scaling
-export AbstractNeutralModel, AbstractNeutralProfile
-export AbstractVelocityModel, AbstractTemperatureModel, AbstractAttenuation
-export AbstractInteractionChannel, AbstractNeutralGrid
-export AbstractCouplingMode, OneWayCoupling, TwoWayCoupling, coupling_mode
-export NeutralState, PlasmaState, MomentSource, CoupledExchange, NeutralParticle
-export neutral_state, local_vdf, species_mass, sample_velocity
-export deposit_neutral_source!, deposit_neutral_particle!, reset_sources!
-export neutral_sources, neutral_particles
-export UnitScale, to_code_units, from_code_units, strip_units
-
-# Profiles, kinematics & populations
+# Neutral environments
+export NeutralPopulation, ExosphereModel
 export ExponentialProfile, PowerLawProfile, ChamberlainProfile
-export KineticChamberlainProfile, chamberlain_partition, jeans_escape_flux
-export ExosphereProfile, neutral_density, local_scale_height
 export DayNightProfile, PlumeProfile, CompositeProfile
-export TabulatedRadialProfile, TimeDependentProfile
-export ZeroVelocity, ConstantVelocity, CorotationVelocity, RadialOutflowVelocity
-export ConstantTemperature, DayNightTemperature
-export neutral_velocity, neutral_temperature
-export NeutralPopulation
+export TabulatedRadialProfile
+export CorotationVelocity, RadialOutflowVelocity
+export DayNightTemperature
 
-# Attenuation & ExosphereModel
-export NoAttenuation, ShadowCylinder, OpticalDepth, RayOpticalDepth
-export ExosphereModel
-export in_shadow, shadow_factor
-export n_components
-export chapman_function, photo_attenuation
+# Queries and attenuation
+export neutral_density, neutral_state, photo_attenuation
+export ShadowCylinder, OpticalDepth, RayOpticalDepth
 
-# Sources & conservative charge-neutral interactions
-export photoionization_rate, charge_exchange_rate
-export effective_relative_speed
-export Photoionization, ElectronImpactIonization
-export ResonantChargeExchange, NonResonantChargeExchange, NonResonantExchange
+# Plasma interactions
+export PlasmaState, Photoionization, ElectronImpactIonization
+export ResonantChargeExchange, NonResonantChargeExchange
 export ElasticCollision, Recombination
-export compute_exchange, compute_nonresonant_exchange, couple_point!
-export LindsayStebbingsCX, lindsay_stebbings_cx
-export VoronovIonization, voronov_ionization
-export SchunkNagyMomentumTransfer, schunk_nagy_momentum_transfer
-export mars_exosphere, venus_exosphere, earth_exosphere, comet_exosphere, ganymede_exosphere
-export collision_probability, particle_charge_exchange_rate
-export photoionization_creation_weight, charge_exchange_collision, sputtering_flux
+export compute_exchange, couple_point!, sample_velocity
 
-# Structured grids & two-way dynamic neutral fields
-export CartesianNeutralGrid, SphericalNeutralGrid, cell_center, cell_volume
-export NeutralSourceBuffer, NeutralParticleBuffer, merge_sources!, active_particles
-export GriddedNeutralField, sample_to_grid!
-
-# Adaptive quadrature
-export integrate_exosphere_box!
+# Presets and normalization
+export mars_exosphere, venus_exosphere, earth_exosphere
+export comet_exosphere, ganymede_exosphere
+export UnitScale
 
 if VERSION >= v"1.11.0-DEV.469"
     eval(
         Expr(
             :public,
+            # Specialized profiles & atmospheric physics
+            :HaserProfile,
+            :KineticChamberlainProfile,
+            :TimeDependentProfile,
+            :species_mass,
+            :n_components,
+            :local_scale_height,
+            :in_shadow,
+            :shadow_factor,
+            :chapman_function,
+            :chamberlain_partition,
+            :jeans_escape_flux,
+            # Physical rates, empirical fits & kinetic helpers
+            :photoionization_rate,
+            :charge_exchange_rate,
+            :effective_relative_speed,
+            :compute_nonresonant_exchange,
+            :lindsay_stebbings_cx,
+            :voronov_ionization,
+            :schunk_nagy_momentum_transfer,
+            :collision_probability,
+            :particle_charge_exchange_rate,
+            :photoionization_creation_weight,
+            :charge_exchange_collision,
+            :sputtering_flux,
+            # Grids, feedback & quadrature
+            :GriddedNeutralField,
+            :CartesianNeutralGrid,
+            :SphericalNeutralGrid,
+            :sample_to_grid!,
+            :integrate_exosphere_box!,
+            :reset_sources!,
+            :neutral_sources,
+            :neutral_particles,
+            :deposit_neutral_particle!,
+            :active_particles,
+            # Unit scaling & constants
+            :to_code_units,
+            :from_code_units,
+            :strip_units,
             :U_SI,
-            :MP_SI,
-            :ME_SI,
             :KB_SI,
-            :E_SI,
-            :si_mass,
-            :si_length,
-            :si_number_density,
-            :si_velocity,
-            :si_temperature,
-            :si_energy,
-            :si_cross_section,
-            :si_frequency,
-            :push_particle!,
         )
     )
 end
 
 @setup_workload begin
     @compile_workload begin
-        ep = ExosphereProfile(; n0 = 1.0, r0 = 1.0, H = 0.5)
+        ep = HaserProfile(; n0 = 1.0, r0 = 1.0, H = 0.5, power = 0.0)
         _ = ep(1.5, 0.2, 0.0)
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0)
         _ = shadow_factor(sc, -1.5, 0.0, 0.0)
@@ -107,7 +105,7 @@ end
         pop_o = NeutralPopulation(
             ExponentialProfile(100.0, 1.0, 0.2);
             mass = 16.0,
-            temperature = ConstantTemperature(0.01),
+            temperature = 0.01,
         )
         od_s = OpticalDepth(; cross_sections = (0.05,), chapman = true)
         exo_s = ExosphereModel(pop_o; planet_radius = 1.0, optical_depth = od_s, kB = 1.0)

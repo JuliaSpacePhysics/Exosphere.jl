@@ -168,42 +168,6 @@ Abstract supertype for structured neutral spatial grids ([`CartesianNeutralGrid`
 abstract type AbstractNeutralGrid end
 
 # ------------------------------------------------------------------------------
-# Coupling Mode Traits
-# ------------------------------------------------------------------------------
-
-"""
-    AbstractCouplingMode
-
-Trait supertype distinguishing read-only one-way neutral backgrounds
-([`OneWayCoupling`](@ref)) from mutable two-way coupled neutral models
-([`TwoWayCoupling`](@ref)).
-"""
-abstract type AbstractCouplingMode end
-
-"""
-    OneWayCoupling <: AbstractCouplingMode
-
-Compile-time trait for read-only/static neutral models where plasma-to-neutral feedback
-deposition compiles away to a zero-cost no-op.
-"""
-struct OneWayCoupling <: AbstractCouplingMode end
-
-"""
-    TwoWayCoupling <: AbstractCouplingMode
-
-Compile-time trait for dynamic neutral models that accumulate plasma-to-neutral mass,
-momentum, energy, or particle feedback.
-"""
-struct TwoWayCoupling <: AbstractCouplingMode end
-
-"""
-    coupling_mode(model::AbstractNeutralModel) -> AbstractCouplingMode
-
-Return [`OneWayCoupling`](@ref)`()` (default) or [`TwoWayCoupling`](@ref)`()` for `model`.
-"""
-@inline coupling_mode(::AbstractNeutralModel) = OneWayCoupling()
-
-# ------------------------------------------------------------------------------
 # Local Macroscopic States, Conservative Moment Sources & Kinetic Particles
 # ------------------------------------------------------------------------------
 
@@ -286,7 +250,7 @@ end
 """
     CoupledExchange(plasma::MomentSource, neutral::MomentSource)
 
-Paired volumetric [`MomentSource`](@ref) terms acting on the plasma (`plasma`) and neutral
+Paired volumetric `MomentSource` terms acting on the plasma (`plasma`) and neutral
 (`neutral`) species from one or more charge–neutral interaction channels.
 """
 struct CoupledExchange{SP <: MomentSource, SN <: MomentSource}
@@ -345,16 +309,6 @@ or grid index `loc` and optional time `t`.
 function neutral_state end
 
 """
-    local_vdf(model::AbstractNeutralModel, loc; t = nothing, species = 1, scale = nothing)
-
-Return the local velocity distribution of `species` at `loc` as a `PlasmaPopulations.jl`
-`Oriented` distribution (`BiMaxwellian` for `T > 0`, `Cold` for `T == 0`). Requires
-`PlasmaPopulations.jl` to be loaded. For normalized models (`kB == 1`), pass
-`scale::UnitScale` to convert velocities into SI.
-"""
-function local_vdf end
-
-"""
     species_mass(model, c = 1)
 
 Return the particle mass of neutral component `c`.
@@ -368,60 +322,27 @@ function species_mass end
 Accumulate volumetric neutral source `src` for `species` at grid index or position `loc`.
 When `source_volume` is provided on a continuous grid model (such as a spherical grid), the
 deposited CIC source is weighted by `source_volume / cell_volume(grid, corner)` so that
-volume-integrated totals are conserved across non-uniform cells. Dispatches on
-[`coupling_mode`](@ref): compiles to a zero-cost no-op for [`OneWayCoupling`](@ref) models.
+volume-integrated totals are conserved across non-uniform cells. No-op for static models.
 """
-@inline function deposit_neutral_source!(
-        model::AbstractNeutralModel, loc, src::MomentSource, species::Integer = 1;
-        source_volume::Union{Nothing, Real} = nothing,
-    )
-    return _deposit_neutral_source!(
-        coupling_mode(model), model, loc, src, species, source_volume,
-    )
-end
-
-@inline _deposit_neutral_source!(
-    ::OneWayCoupling, ::AbstractNeutralModel, loc, ::MomentSource, ::Integer, source_volume = nothing,
+@inline deposit_neutral_source!(
+    ::AbstractNeutralModel, loc, ::MomentSource, ::Integer = 1;
+    source_volume::Union{Nothing, Real} = nothing,
 ) = nothing
-
-function _deposit_neutral_source!(
-        ::TwoWayCoupling, model::AbstractNeutralModel, loc, src::MomentSource,
-        species::Integer, source_volume = nothing,
-    )
-    throw(MethodError(_deposit_neutral_source!, (TwoWayCoupling(), model, loc, src, species, source_volume)))
-end
 
 """
     deposit_neutral_particle!(model::AbstractNeutralModel, p::NeutralParticle)
 
 Deposit a discrete neutral macroparticle (e.g., an ENA or sputtered neutral) into `model`.
-Dispatches on [`coupling_mode`](@ref): compiles to a zero-cost no-op for
-[`OneWayCoupling`](@ref) models.
+No-op for models without particle storage.
 """
-@inline function deposit_neutral_particle!(model::AbstractNeutralModel, p::NeutralParticle)
-    return _deposit_neutral_particle!(coupling_mode(model), model, p)
-end
-
-@inline _deposit_neutral_particle!(
-    ::OneWayCoupling, ::AbstractNeutralModel, ::NeutralParticle,
-) = nothing
-
-function _deposit_neutral_particle!(
-        ::TwoWayCoupling, model::AbstractNeutralModel, p::NeutralParticle,
-    )
-    throw(MethodError(_deposit_neutral_particle!, (TwoWayCoupling(), model, p)))
-end
+@inline deposit_neutral_particle!(::AbstractNeutralModel, ::NeutralParticle) = nothing
 
 """
     reset_sources!(model::AbstractNeutralModel)
 
-Reset accumulated two-way feedback buffers at the start of a coupling step. Compiles to a
-zero-cost no-op for [`OneWayCoupling`](@ref) models.
+Reset accumulated feedback buffers at the start of a coupling step. No-op for static models.
 """
-@inline reset_sources!(model::AbstractNeutralModel) =
-    _reset_sources!(coupling_mode(model), model)
-
-@inline _reset_sources!(::OneWayCoupling, ::AbstractNeutralModel) = nothing
+@inline reset_sources!(::AbstractNeutralModel) = nothing
 
 """
     neutral_sources(model::AbstractNeutralModel)

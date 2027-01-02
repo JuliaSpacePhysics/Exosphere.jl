@@ -351,7 +351,7 @@ end
                    planet_radius = 1.0, ...)
 
 Multi-component planetary neutral exosphere with configurable EUV attenuation
-([`NoAttenuation`](@ref), [`ShadowCylinder`](@ref), [`OpticalDepth`](@ref), or
+(`nothing`, [`ShadowCylinder`](@ref), [`OpticalDepth`](@ref), or
 [`RayOpticalDepth`](@ref)).
 """
 struct ExosphereModel{
@@ -370,23 +370,6 @@ struct ExosphereModel{
 end
 
 @inline _model_kb(exo::ExosphereModel) = exo.kB
-
-# Constant-folded property access for `.shadow` and `.optical`
-@inline function Base.getproperty(exo::ExosphereModel, s::Symbol)
-    if s === :shadow
-        a = getfield(exo, :attenuation)
-        return a isa ShadowCylinder ? a : nothing
-    elseif s === :optical
-        a = getfield(exo, :attenuation)
-        return a isa OpticalDepth ? a : nothing
-    end
-    return getfield(exo, s)
-end
-
-Base.propertynames(::ExosphereModel, ::Bool = false) = (
-    :Rp, :inv_Rp, :center, :comps, :attenuation, :shadow, :optical,
-    :inner_radius, :photochem_radius, :kB,
-)
 
 function ExosphereModel(
         pop::NeutralPopulation,

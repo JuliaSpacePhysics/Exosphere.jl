@@ -1,5 +1,9 @@
 using BenchmarkTools
 using Exosphere
+using Exosphere: CartesianNeutralGrid, GriddedNeutralField, HaserProfile,
+    chapman_function, charge_exchange_rate, integrate_exosphere_box!,
+    local_scale_height, photoionization_rate, reset_sources!, sample_to_grid!,
+    shadow_factor
 using Random: MersenneTwister
 using StaticArrays
 
@@ -9,23 +13,23 @@ let
     exp_p = ExponentialProfile(10.0, 1.0, 0.5)
     pl_p = PowerLawProfile(10.0, 1.0, 2.0)
     ch_p = ChamberlainProfile(10.0, 1.0, 2.0)
-    ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
-    haser = ExosphereProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
+    ep = HaserProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0), power = 0.0)
+    haser = HaserProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
 
     pop1 = NeutralPopulation(
         ExponentialProfile(100.0, 1.0, 0.2);
         mass = 16.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
     pop2 = NeutralPopulation(
         PowerLawProfile(10.0, 1.0, 2.0);
         mass = 1.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
     pop3 = NeutralPopulation(
         ChamberlainProfile(50.0, 1.0, 1.5);
         mass = 4.0,
-        temperature = ConstantTemperature(0.01),
+        temperature = 0.01,
     )
 
     sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0, half_height = 5.0)

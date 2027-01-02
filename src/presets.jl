@@ -70,12 +70,12 @@ function mars_exosphere(;
     pop_o_cold = NeutralPopulation(
         o_cold;
         mass = _scale_mass(_M_O, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(200.0, scale, FT); FT = FT),
+        temperature = _scale_temp(200.0, scale, FT),
     )
     pop_o_hot = NeutralPopulation(
         o_hot;
         mass = _scale_mass(_M_O, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(4000.0, scale, FT); FT = FT),
+        temperature = _scale_temp(4000.0, scale, FT),
     )
 
     h_prof = ChamberlainProfile(
@@ -85,7 +85,7 @@ function mars_exosphere(;
     pop_h = NeutralPopulation(
         h_prof;
         mass = _scale_mass(_M_H, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(250.0, scale, FT); FT = FT),
+        temperature = _scale_temp(250.0, scale, FT),
     )
 
     od = OpticalDepth(
@@ -129,7 +129,7 @@ function venus_exosphere(;
             center = c_vec, FT = FT,
         );
         mass = _scale_mass(_M_CO2, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(180.0, scale, FT); FT = FT),
+        temperature = _scale_temp(180.0, scale, FT),
     )
     pop_o = NeutralPopulation(
         ExponentialProfile(
@@ -184,7 +184,7 @@ function earth_exosphere(;
     pop_h = NeutralPopulation(
         DayNightProfile(h_base; solar_dir = solar_dir, asymmetry = FT(0.35), min_factor = FT(0.4), center = c_vec, FT = FT);
         mass = _scale_mass(_M_H, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(1000.0, scale, FT); FT = FT),
+        temperature = _scale_temp(1000.0, scale, FT),
     )
     pop_o = NeutralPopulation(
         ExponentialProfile(
@@ -192,7 +192,7 @@ function earth_exosphere(;
             center = c_vec, FT = FT,
         );
         mass = _scale_mass(_M_O, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(900.0, scale, FT); FT = FT),
+        temperature = _scale_temp(900.0, scale, FT),
     )
     sc = ShadowCylinder(; solar_dir = solar_dir, radius = re, half_height = FT(50) * re, FT = FT)
     return ExosphereModel(
@@ -223,7 +223,7 @@ function comet_exosphere(;
     n0_si = Float64(Q) / (4π * Float64(u_out) * rnuc_si * rnuc_si)
     rnuc = _scale_len(rnuc_si, scale, FT)
     c_vec = _preset_center(center, scale, FT)
-    prof = ExosphereProfile(
+    prof = HaserProfile(
         ;
         n0 = _scale_den(n0_si, scale, FT),
         r0 = rnuc,
@@ -237,7 +237,7 @@ function comet_exosphere(;
         prof;
         mass = _scale_mass(_M_H2O, scale, FT),
         velocity = vel,
-        temperature = ConstantTemperature(_scale_temp(100.0, scale, FT); FT = FT),
+        temperature = _scale_temp(100.0, scale, FT),
     )
     return ExosphereModel(
         pop;
@@ -268,7 +268,7 @@ function ganymede_exosphere(;
             center = c_vec, FT = FT,
         );
         mass = _scale_mass(_M_O2, scale, FT),
-        temperature = ConstantTemperature(_scale_temp(120.0, scale, FT); FT = FT),
+        temperature = _scale_temp(120.0, scale, FT),
     )
     h2o_base = ExponentialProfile(
         _scale_den(5.0e14, scale, FT), rg, _scale_len(6.0e4, scale, FT);

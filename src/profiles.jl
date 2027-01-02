@@ -356,19 +356,17 @@ end
 end
 
 """
-    ExosphereProfile{FT<:AbstractFloat}
-    ExosphereProfile(; n0 = 1.0, r0 = 1.0, H = 0.5, center = (0.0, 0.0, 0.0),
-                     power = 0.0, FT = Float64)
+    HaserProfile{FT<:AbstractFloat}
+    HaserProfile(; n0 = 1.0, r0 = 1.0, H = 0.5, center = (0.0, 0.0, 0.0),
+                 power = 2.0, FT = Float64)
 
-Radial neutral density profile combining a power-law and exponential envelope:
-`p(x) = n0 * (r0 / max(r, r0))^power * exp(-max(r - r0, 0) / H)`.
-
-- `power = 0`, `H > 0`: exponential planetary exosphere.
-- `power = 2`, `H = Inf`: cometary `1 / r^2` Haser-limit coma.
+Radial neutral density profile combining geometric dilution and exponential decay
+(Haser cometary coma law):
+`n(r) = n0 * (r0 / max(r, r0))^power * exp(-max(r - r0, 0) / H)`.
 
 Callable on 1D `(x,)`, 2D `(x, y)`, and 3D `(x, y, z)` coordinates.
 """
-struct ExosphereProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
+struct HaserProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
     n0::FT
     r0::FT
     inv_H::FT
@@ -376,12 +374,12 @@ struct ExosphereProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
     power::FT
 end
 
-function ExosphereProfile(;
+function HaserProfile(;
         n0::Real = 1.0,
         r0::Real = 1.0,
         H::Real = 0.5,
         center::NTuple{3, Real} = (0.0, 0.0, 0.0),
-        power::Real = 0.0,
+        power::Real = 2.0,
         FT::Type{<:AbstractFloat} = Float64,
     )
     n0_f = FT(n0)
@@ -390,19 +388,19 @@ function ExosphereProfile(;
     p_f = FT(power)
     c_f = (FT(center[1]), FT(center[2]), FT(center[3]))
     (isfinite(n0_f) && n0_f >= zero(FT)) ||
-        throw(ArgumentError("ExosphereProfile requires finite n0 >= 0 (got $n0)"))
+        throw(ArgumentError("HaserProfile requires finite n0 >= 0 (got $n0)"))
     (isfinite(r0_f) && r0_f > zero(FT)) ||
-        throw(ArgumentError("ExosphereProfile requires finite r0 > 0 (got $r0)"))
-    (H_f > zero(FT)) || throw(ArgumentError("ExosphereProfile requires H > 0 (got $H)"))
+        throw(ArgumentError("HaserProfile requires finite r0 > 0 (got $r0)"))
+    (H_f > zero(FT)) || throw(ArgumentError("HaserProfile requires H > 0 (got $H)"))
     (isfinite(p_f) && p_f >= zero(FT)) ||
-        throw(ArgumentError("ExosphereProfile requires finite power >= 0 (got $power)"))
+        throw(ArgumentError("HaserProfile requires finite power >= 0 (got $power)"))
     all(isfinite, c_f) ||
-        throw(ArgumentError("ExosphereProfile requires finite center (got $center)"))
+        throw(ArgumentError("HaserProfile requires finite center (got $center)"))
     inv_H = isinf(H_f) ? zero(FT) : inv(H_f)
-    return ExosphereProfile{FT}(n0_f, r0_f, inv_H, c_f, p_f)
+    return HaserProfile{FT}(n0_f, r0_f, inv_H, c_f, p_f)
 end
 
-@inline function neutral_density(p::ExosphereProfile{FT}, r::Real) where {FT}
+@inline function neutral_density(p::HaserProfile{FT}, r::Real) where {FT}
     T = float(promote_type(FT, typeof(r)))
     rf = T(r)
     val = T(p.n0)
@@ -417,16 +415,16 @@ end
     return val
 end
 
-@inline function local_scale_height(p::ExosphereProfile{FT}, r::Real) where {FT}
+@inline function local_scale_height(p::HaserProfile{FT}, r::Real) where {FT}
     T = float(promote_type(FT, typeof(r)))
     r <= zero(r) && return zero(T)
     inv_h = (p.power > zero(FT) ? p.power / T(r) : zero(T)) + p.inv_H
     return inv_h > zero(inv_h) ? inv(inv_h) : zero(T)
 end
 
-@inline (p::ExosphereProfile)(x::Real) = neutral_density(p, abs(x - p.center[1]))
+@inline (p::HaserProfile)(x::Real) = neutral_density(p, abs(x - p.center[1]))
 
-@inline @muladd function (p::ExosphereProfile{FT})(x::Real, y::Real) where {FT}
+@inline @muladd function (p::HaserProfile{FT})(x::Real, y::Real) where {FT}
     dx = x - p.center[1]
     dy = y - p.center[2]
     r2 = dx * dx + dy * dy
@@ -435,7 +433,7 @@ end
     return neutral_density(p, sqrt(r2))
 end
 
-@inline @muladd function (p::ExosphereProfile{FT})(x::Real, y::Real, z::Real) where {FT}
+@inline @muladd function (p::HaserProfile{FT})(x::Real, y::Real, z::Real) where {FT}
     dx = x - p.center[1]
     dy = y - p.center[2]
     dz = z - p.center[3]
@@ -635,7 +633,7 @@ end
     CompositeProfile{Ps<:Tuple} <: AbstractNeutralProfile
     CompositeProfile(profiles::AbstractNeutralProfile...)
 
-Superposition of multiple [`AbstractNeutralProfile`](@ref) terms for a single neutral
+Superposition of multiple neutral density profiles for a single neutral
 species (e.g., cold thermal + hot photochemical corona). Fully `isbits` and tuple-unrolled
 when all constituent profiles are `isbits`.
 """
@@ -1037,11 +1035,11 @@ end
 
 """
     NeutralPopulation(profile::AbstractNeutralProfile; mass,
-                      velocity = ZeroVelocity(),
-                      temperature = ConstantTemperature(0.0))
+                      velocity = ZeroVelocity(), temperature = 0.0)
 
-A neutral atmosphere component combining a spatial density [`AbstractNeutralProfile`](@ref),
-particle `mass`, bulk [`AbstractVelocityModel`](@ref), and [`AbstractTemperatureModel`](@ref).
+A neutral atmosphere component combining a spatial density profile,
+particle `mass`, bulk velocity (a velocity model or a constant 3-vector /
+3-tuple), and temperature (a temperature model or a constant scalar).
 With `PlasmaPopulations.jl` loaded, `NeutralPopulation(particle, profile; ...)` and
 `NeutralPopulation(scale, particle, profile; ...)` accept a neutral `PlasmaPopulations.Particle`.
 """
@@ -1057,17 +1055,27 @@ struct NeutralPopulation{
     temperature::Temp
 end
 
+@inline _as_velocity_model(v::AbstractVelocityModel, ::Type) = v
+@inline _as_velocity_model(u::Union{NTuple{3, Real}, SVector{3, <:Real}, AbstractVector{<:Real}}, ::Type{FT}) where {FT} =
+    ConstantVelocity(u; FT = FT)
+
+@inline _as_temperature_model(t::AbstractTemperatureModel, ::Type) = t
+@inline _as_temperature_model(::Nothing, ::Type{FT}) where {FT} = ConstantTemperature(zero(FT); FT = FT)
+@inline _as_temperature_model(T::Number, ::Type{FT}) where {FT} = ConstantTemperature(T; FT = FT)
+
 function NeutralPopulation(
         profile::P;
         mass::Number,
-        velocity::V = ZeroVelocity(),
-        temperature::Union{Nothing, AbstractTemperatureModel} = nothing,
-    ) where {P <: AbstractNeutralProfile, V <: AbstractVelocityModel}
+        velocity = ZeroVelocity(),
+        temperature = nothing,
+    ) where {P <: AbstractNeutralProfile}
     m = si_mass(mass)
     (isfinite(m) && m > zero(m)) ||
         throw(ArgumentError("NeutralPopulation requires finite mass > 0 (got $mass)"))
-    temp = temperature === nothing ? ConstantTemperature(zero(float(typeof(m)))) : temperature
-    return NeutralPopulation{P, typeof(m), V, typeof(temp)}(profile, m, velocity, temp)
+    FT = float(typeof(m))
+    vel = _as_velocity_model(velocity, FT)
+    temp = _as_temperature_model(temperature, FT)
+    return NeutralPopulation{P, typeof(m), typeof(vel), typeof(temp)}(profile, m, vel, temp)
 end
 
 Base.broadcastable(pop::NeutralPopulation) = Ref(pop)

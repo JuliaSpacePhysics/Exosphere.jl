@@ -384,20 +384,15 @@ Return a zero-allocation `@view` of all neutral macroparticles deposited since t
 """
     GriddedNeutralField{G, AN, AU, AT, M, Src, PB, Atten, BG, FT} <: AbstractNeutralModel
     GriddedNeutralField(grid::AbstractNeutralGrid, nspecies::Integer;
-                        masses = ones(FT, nspecies), two_way = false,
-                        particle_capacity = 0, attenuation = NoAttenuation(),
-                        background = nothing, planet_radius = 0.0, FT = Float64)
+                        masses, two_way = false, particle_capacity = 0,
+                        attenuation = NoAttenuation(), background = nothing,
+                        planet_radius = 0.0, kB = KB_SI, FT = Float64)
+    GriddedNeutralField(grid::AbstractNeutralGrid, model::ExosphereModel;
+                        two_way = false, particle_capacity = 0, ...)
 
-Structured-grid neutral atmosphere container supporting both read-only tabulated 3D
-backgrounds (`two_way = false` -> [`OneWayCoupling`](@ref)) and live two-way coupled
-simulations (`two_way = true` or `particle_capacity > 0` -> [`TwoWayCoupling`](@ref)).
-
-Supports:
-- Direct `@inbounds` cell indexing via `CartesianIndex` (matched plasma/neutral grids)
-- Zero-allocation linear/bilinear/trilinear interpolation at continuous 3D positions `x`
-- Conservative adjoint CIC deposition onto `sources` at continuous 3D positions `x`
-- Optional far-field `background::AbstractNeutralModel` outside the neutral grid domain
-- GPU array migration via `ExosphereAdaptExt` (`Adapt.adapt(CuArray, field)`).
+Structured-grid neutral atmosphere container supporting read-only tabulated 3D backgrounds
+and independent moment-source (`two_way = true`) or particle (`particle_capacity > 0`)
+feedback buffers.
 """
 struct GriddedNeutralField{
         G <: AbstractNeutralGrid,
@@ -498,19 +493,12 @@ function GriddedNeutralField(
     )
 end
 
-@inline _coupling_mode_from(::Nothing, ::Nothing) = OneWayCoupling()
-@inline _coupling_mode_from(
-    ::Union{Nothing, NeutralSourceBuffer}, ::Union{Nothing, NeutralParticleBuffer},
-) = TwoWayCoupling()
-
-@inline coupling_mode(f::GriddedNeutralField) = _coupling_mode_from(f.sources, f.particles)
-
 @inline n_components(f::GriddedNeutralField) = size(f.n, ndims(f.n))
 @inline species_mass(f::GriddedNeutralField, c::Integer = 1) = @inbounds f.masses[Int(c)]
 @inline neutral_sources(f::GriddedNeutralField) = f.sources
 @inline neutral_particles(f::GriddedNeutralField) = f.particles
 
-function _reset_sources!(::TwoWayCoupling, f::GriddedNeutralField)
+function reset_sources!(f::GriddedNeutralField)
     f.sources !== nothing && reset_sources!(f.sources)
     f.particles !== nothing && reset_sources!(f.particles)
     return f
@@ -900,12 +888,11 @@ end
 @inline _cic_weight(w, g::AbstractNeutralGrid, idx::CartesianIndex, src_vol::Real) =
     w * (src_vol / cell_volume(g, idx))
 
-@inline function _deposit_neutral_source!(
-        ::TwoWayCoupling,
+@inline function deposit_neutral_source!(
         f::GriddedNeutralField,
         idx::CartesianIndex,
         src::MomentSource,
-        species::Integer,
+        species::Integer = 1;
         source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
@@ -1006,12 +993,11 @@ end
     return nothing
 end
 
-@inline function _deposit_neutral_source!(
-        ::TwoWayCoupling,
+@inline function deposit_neutral_source!(
         f::GriddedNeutralField,
         x::AbstractVector{<:Real},
         src::MomentSource,
-        species::Integer,
+        species::Integer = 1;
         source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
@@ -1020,8 +1006,8 @@ end
     return nothing
 end
 
-@inline function _deposit_neutral_particle!(
-        ::TwoWayCoupling, f::GriddedNeutralField, p::NeutralParticle,
+@inline function deposit_neutral_particle!(
+        f::GriddedNeutralField, p::NeutralParticle,
     )
     pbuf = f.particles
     pbuf === nothing && return nothing
