@@ -75,13 +75,12 @@ end
 # PlasmaPopulations.Population -> Exosphere.PlasmaState
 # ------------------------------------------------------------------------------
 
-function Exosphere.PlasmaState(pop::PP.Population; energy_units::Bool = false)
+function Exosphere.PlasmaState(pop::PP.Population)
     u_raw = mean(pop.vdf)
     u = SVector{3}(u_raw[1], u_raw[2], u_raw[3])
     t_perp_eV, t_para_eV = PP.temperature_perp_para(pop)
-    kBT_J = ((2 * t_perp_eV + t_para_eV) / 3) * E_SI
-    T_out = energy_units ? kBT_J : kBT_J / KB_SI
-    return PlasmaState(pop.n, u, T_out, pop.particle.m)
+    T_K = ((2 * t_perp_eV + t_para_eV) / 3) * (E_SI / KB_SI)
+    return PlasmaState(pop.n, u, T_K, pop.particle.m)
 end
 
 function Exosphere.PlasmaState(scale::UnitScale{FT}, pop::PP.Population) where {FT}

@@ -366,7 +366,10 @@ struct ExosphereModel{
     attenuation::Atten
     inner_radius::FT
     photochem_radius::FT
+    kB::FT
 end
+
+@inline _model_kb(exo::ExosphereModel) = exo.kB
 
 # Constant-folded property access for `.shadow` and `.optical`
 @inline function Base.getproperty(exo::ExosphereModel, s::Symbol)
@@ -382,7 +385,7 @@ end
 
 Base.propertynames(::ExosphereModel, ::Bool = false) = (
     :Rp, :inv_Rp, :center, :comps, :attenuation, :shadow, :optical,
-    :inner_radius, :photochem_radius,
+    :inner_radius, :photochem_radius, :kB,
 )
 
 function ExosphereModel(
@@ -404,8 +407,12 @@ function ExosphereModel(
         optical_depth::Union{Nothing, OpticalDepth} = nothing,
         inner_radius::Real = 0.0,
         photochem_radius::Real = 0.0,
+        kB::Real = KB_SI,
         FT::Type{<:AbstractFloat} = Float64,
     )
+    kB_f = FT(kB)
+    (isfinite(kB_f) && kB_f > zero(FT)) ||
+        throw(ArgumentError("ExosphereModel requires finite kB > 0 (got $kB)"))
     n_atten = (attenuation !== nothing) + (shadow !== nothing) + (optical_depth !== nothing)
     n_atten > 1 && throw(
         ArgumentError("ExosphereModel: at most one of attenuation, shadow, or optical_depth may be set")
@@ -456,7 +463,7 @@ function ExosphereModel(
     end
     ctr = SVector{3, FT}(ctr_t[1], ctr_t[2], ctr_t[3])
     return ExosphereModel{FT, typeof(comps), typeof(atten_eff)}(
-        Rp_f, inv_Rp, ctr, comps, atten_eff, FT(inner_radius), FT(photochem_radius),
+        Rp_f, inv_Rp, ctr, comps, atten_eff, FT(inner_radius), FT(photochem_radius), kB_f,
     )
 end
 
@@ -718,19 +725,20 @@ end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
     r = _safe_norm(d)
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kB, Int(species), 1)
+    kb = kB === nothing ? exo.kB : kB
+    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kb, Int(species), 1)
 end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
@@ -738,23 +746,26 @@ end
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
     p = exo.comps[Int(species)]
-    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kB)
+    kb = kB === nothing ? exo.kB : kB
+    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kb)
 end
 
 @inline function local_vdf(
         exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
     ) where {FT}
     xv = _as_svec3(x)
-    return _at_vdf(exo.comps, xv, t, kB, Int(species), 1)
+    kb = kB === nothing ? exo.kB : kB
+    return _at_vdf(exo.comps, xv, t, kb, Int(species), 1)
 end
 
 @inline function local_vdf(
         exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
     ) where {FT}
     xv = _as_svec3(x)
-    return _component_vdf(exo.comps[Int(species)], xv, t, kB)
+    kb = kB === nothing ? exo.kB : kB
+    return _component_vdf(exo.comps[Int(species)], xv, t, kb)
 end
 
 # ------------------------------------------------------------------------------

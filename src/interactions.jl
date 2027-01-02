@@ -29,7 +29,7 @@ end
 # ------------------------------------------------------------------------------
 
 """
-    effective_relative_speed(plasma::PlasmaState, neutral::NeutralState, m_n; kB = 1)
+    effective_relative_speed(plasma::PlasmaState, neutral::NeutralState, m_n; kB = KB_SI)
 
 Effective relative ion–neutral interaction speed combining bulk drift and thermal motions
 (Pauls et al. 1995):
@@ -40,14 +40,16 @@ v_{\\text{eff}} = \\sqrt{|\\mathbf{u}_i - \\mathbf{u}_n|^2
 ```
 """
 @inline @muladd function effective_relative_speed(
-        plasma::PlasmaState, neutral::NeutralState, m_n::Number; kB::Number = 1,
+        plasma::PlasmaState, neutral::NeutralState, m_n::Number;
+        kB::Union{Nothing, Number} = nothing,
     )
     du1 = plasma.u[1] - neutral.u[1]
     du2 = plasma.u[2] - neutral.u[2]
     du3 = plasma.u[3] - neutral.u[3]
     du2_sum = du1 * du1 + du2 * du2 + du3 * du3
-    vth_i2 = (kB * plasma.T) / plasma.m
-    vth_n2 = (kB * neutral.T) / m_n
+    kb = _resolve_kb(kB, du1)
+    vth_i2 = (kb * plasma.T) / plasma.m
+    vth_n2 = (kb * neutral.T) / m_n
     c8pi = oftype(float(one(real(typeof(du1 / du1)))), 8 / π)
     v2 = du2_sum + c8pi * (vth_i2 + vth_n2)
     return v2 > zero(v2) ? sqrt(v2) : zero(du1)
@@ -173,7 +175,7 @@ Recombination(alpha_rec; E_rad::Union{Nothing, Number} = nothing) =
 
 """
     compute_exchange(channel, plasma::PlasmaState, neutral::NeutralState, m_n;
-                     atten = 1, n_e = plasma.n, T_e = plasma.T, kB = 1) -> CoupledExchange
+                     atten = 1, n_e = plasma.n, T_e = plasma.T, kB = KB_SI) -> CoupledExchange
 
 Evaluate paired conservative plasma and neutral volumetric [`MomentSource`](@ref) terms for
 one [`AbstractInteractionChannel`](@ref) or a `Tuple` of channels.
@@ -186,14 +188,15 @@ one [`AbstractInteractionChannel`](@ref) or a `Tuple` of channels.
         atten::Number = 1,
         n_e::Number = 0,
         T_e::Number = 0,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     R = photoionization_rate(ch.nu_photo, neutral.n, atten)
     u2 = neutral.u[1] * neutral.u[1] + neutral.u[2] * neutral.u[2] +
         neutral.u[3] * neutral.u[3]
     half = oftype(float(one(real(typeof(atten / atten)))), 0.5)
     three_halves = oftype(half, 1.5)
-    e_n = R * (half * m_n * u2 + three_halves * kB * neutral.T)
+    kb = _resolve_kb(kB, half)
+    e_n = R * (half * m_n * u2 + three_halves * kb * neutral.T)
     dmom_n = (m_n * R) * neutral.u
     e_p = _add_energy_shift(e_n, ch.E_excess, R)
     return CoupledExchange(
@@ -210,7 +213,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     k = _eval_rate_coeff(ch.k_imp, T_e)
     R = k * n_e * neutral.n
@@ -218,7 +221,8 @@ end
         neutral.u[3] * neutral.u[3]
     half = oftype(float(one(real(typeof(R / R)))), 0.5)
     three_halves = oftype(half, 1.5)
-    e_n = R * (half * m_n * u2 + three_halves * kB * neutral.T)
+    kb = _resolve_kb(kB, half)
+    e_n = R * (half * m_n * u2 + three_halves * kb * neutral.T)
     dmom = (m_n * R) * neutral.u
     e_p = _sub_energy_shift(e_n, ch.E_ion, R)
     return CoupledExchange(
@@ -235,7 +239,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     v_eff = effective_relative_speed(plasma, neutral, m_n; kB = kB)
     σ = _eval_rate_coeff(ch.sigma_cx, v_eff)
@@ -245,15 +249,16 @@ end
         neutral.u[3] * neutral.u[3]
     half = oftype(float(one(real(typeof(v_eff / v_eff)))), 0.5)
     three_halves = oftype(half, 1.5)
+    kb = _resolve_kb(kB, half)
     dmom_i = (m_n * R) * (neutral.u - plasma.u)
-    dE_i = R * (half * m_n * (un2 - ui2) + three_halves * kB * (neutral.T - plasma.T))
+    dE_i = R * (half * m_n * (un2 - ui2) + three_halves * kb * (neutral.T - plasma.T))
     p_src = MomentSource(zero(R), dmom_i, dE_i)
     return CoupledExchange(p_src, -p_src)
 end
 
 """
     compute_nonresonant_exchange(ch::NonResonantChargeExchange, plasma::PlasmaState,
-                                 neutral::NeutralState, m_n; kB = 1) -> NonResonantExchange
+                                 neutral::NeutralState, m_n; kB = KB_SI) -> NonResonantExchange
 
 Compute the four-species conservative source terms for ``A^+ + B \\to A + B^+``.
 """
@@ -262,7 +267,7 @@ Compute the four-species conservative source terms for ``A^+ + B \\to A + B^+``.
         plasma::PlasmaState,
         neutral::NeutralState,
         m_n::Number;
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     v_eff = effective_relative_speed(plasma, neutral, m_n; kB = kB)
     σ = _eval_rate_coeff(ch.sigma_cx, v_eff)
@@ -272,10 +277,11 @@ Compute the four-species conservative source terms for ``A^+ + B \\to A + B^+``.
         neutral.u[3] * neutral.u[3]
     half = oftype(float(one(real(typeof(v_eff / v_eff)))), 0.5)
     three_halves = oftype(half, 1.5)
+    kb = _resolve_kb(kB, half)
     mom_A = (plasma.m * R) * plasma.u
-    e_A = R * (half * plasma.m * ui2 + three_halves * kB * plasma.T)
+    e_A = R * (half * plasma.m * ui2 + three_halves * kb * plasma.T)
     mom_B = (m_n * R) * neutral.u
-    e_B = R * (half * m_n * un2 + three_halves * kB * neutral.T)
+    e_B = R * (half * m_n * un2 + three_halves * kb * neutral.T)
     e_B_ion = _add_energy_shift(e_B, ch.E_defect, R)
     return NonResonantExchange(
         MomentSource(-R, -mom_A, -e_A),
@@ -293,7 +299,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     nr = compute_nonresonant_exchange(ch, plasma, neutral, m_n; kB = kB)
     return CoupledExchange(nr.ion_loss + nr.ion_gain, nr.neutral_loss + nr.neutral_gain)
@@ -307,7 +313,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     m_i = plasma.m
     m_tot = m_i + m_n
@@ -324,7 +330,8 @@ end
     dmom_i = C * du
     u_cm = (m_i * plasma.u + m_n * neutral.u) / m_tot
     work = u_cm[1] * du[1] + u_cm[2] * du[2] + u_cm[3] * du[3]
-    dE_i = C * ((3 * kB * (neutral.T - plasma.T)) / m_tot + work)
+    kb = _resolve_kb(kB, C)
+    dE_i = C * ((3 * kb * (neutral.T - plasma.T)) / m_tot + work)
     zero_dn = zero(C / m_tot)
     p_src = MomentSource(zero_dn, dmom_i, dE_i)
     return CoupledExchange(p_src, -p_src)
@@ -338,15 +345,16 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
     α = _eval_rate_coeff(ch.alpha_rec, T_e)
     R = α * plasma.n * n_e
     u2 = plasma.u[1] * plasma.u[1] + plasma.u[2] * plasma.u[2] + plasma.u[3] * plasma.u[3]
     half = oftype(float(one(real(typeof(R / R)))), 0.5)
     three_halves = oftype(half, 1.5)
+    kb = _resolve_kb(kB, half)
     dmom = (plasma.m * R) * plasma.u
-    e_p = R * (half * plasma.m * u2 + three_halves * kB * plasma.T)
+    e_p = R * (half * plasma.m * u2 + three_halves * kb * plasma.T)
     e_n = _sub_energy_shift(e_p, ch.E_rad, R)
     return CoupledExchange(
         MomentSource(-R, -dmom, -e_p),
@@ -363,7 +371,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     ) where {C <: AbstractInteractionChannel}
     return compute_exchange(
         channels[1], plasma, neutral, m_n; atten = atten, n_e = n_e, T_e = T_e, kB = kB,
@@ -378,7 +386,7 @@ end
         atten::Number = 1,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     ) where {C <: AbstractInteractionChannel}
     e1 = compute_exchange(
         channels[1], plasma, neutral, m_n; atten = atten, n_e = n_e, T_e = T_e, kB = kB,
@@ -391,22 +399,19 @@ end
 end
 
 # ------------------------------------------------------------------------------
-# Unified Trait-Dispatched Coupling Entry Point (`couple_point!`)
+# Unified Coupling Entry Point (`couple_point!`)
 # ------------------------------------------------------------------------------
 
 """
     couple_point!(model::AbstractNeutralModel, loc, channels, plasma::PlasmaState;
                   x = loc, t = nothing, species = 1, n_e = plasma.n, T_e = plasma.T,
-                  kB = 1) -> MomentSource
+                  kB = nothing) -> MomentSource
 
 Query `model` at location `loc` (spatial 3-vector or grid `CartesianIndex`), evaluate
 `channels` (one [`AbstractInteractionChannel`](@ref) or a `Tuple` of channels), deposit the
-conservative neutral feedback into `model` when `coupling_mode(model) === TwoWayCoupling()`,
-and return the plasma [`MomentSource`](@ref).
-
-For [`OneWayCoupling`](@ref) models, feedback deposition compiles away completely (zero
-extra instructions and zero heap allocations), and EUV attenuation is skipped at compile
-time when `channels` contains no [`Photoionization`](@ref).
+conservative neutral feedback into `model` when enabled, and return the plasma
+[`MomentSource`](@ref). Defaults `kB` to `model`'s thermal convention (`KB_SI` for SI
+models, `1` for normalized models).
 """
 @inline function couple_point!(
         model::AbstractNeutralModel,
@@ -419,12 +424,13 @@ time when `channels` contains no [`Photoionization`](@ref).
         product_neutral_species::Union{Nothing, Integer} = nothing,
         n_e::Number = plasma.n,
         T_e::Number = plasma.T,
-        kB::Number = 1,
+        kB::Union{Nothing, Number} = nothing,
     )
-    ns = neutral_state(model, loc; t = t, species = species, kB = kB)
+    kb = kB === nothing ? _model_kb(model) : kB
+    ns = neutral_state(model, loc; t = t, species = species, kB = kb)
     m_n = species_mass(model, species)
     if channels isa NonResonantChargeExchange && product_neutral_species !== nothing
-        nr = compute_nonresonant_exchange(channels, plasma, ns, m_n; kB = kB)
+        nr = compute_nonresonant_exchange(channels, plasma, ns, m_n; kB = kb)
         deposit_neutral_source!(model, loc, nr.neutral_loss, species)
         deposit_neutral_source!(model, loc, nr.neutral_gain, Int(product_neutral_species))
         return (ion_loss = nr.ion_loss, ion_gain = nr.ion_gain)
@@ -432,7 +438,7 @@ time when `channels` contains no [`Photoionization`](@ref).
     att = _needs_attenuation(typeof(channels)) ?
         photo_attenuation(model, x; t = t) : one(ns.n / one(ns.n))
     ex = compute_exchange(
-        channels, plasma, ns, m_n; atten = att, n_e = n_e, T_e = T_e, kB = kB,
+        channels, plasma, ns, m_n; atten = att, n_e = n_e, T_e = T_e, kB = kb,
     )
     deposit_neutral_source!(model, loc, ex.neutral, species)
     return ex.plasma

@@ -17,6 +17,9 @@
 @inline _scale_sig(x::Real, ::Nothing, ::Type{FT}) where {FT} = FT(x)
 @inline _scale_sig(x::Real, s::UnitScale, ::Type{FT}) where {FT} = FT(to_code_units(s, x, :cross_section))
 
+@inline _preset_kb(::Nothing, ::Type{FT}) where {FT} = FT(KB_SI)
+@inline _preset_kb(::UnitScale, ::Type{FT}) where {FT} = one(FT)
+
 function _preset_species(formula::AbstractString, ::Nothing, ::Type{FT}) where {FT}
     return NeutralSpecies{FT}(NeutralSpecies(formula))
 end
@@ -82,7 +85,11 @@ function mars_exosphere(;
         chapman_component = 1,
         FT = FT,
     )
-    return ExosphereModel(pop_o, pop_h; planet_radius = rm, center = c_vec, optical_depth = od, FT = FT)
+    return ExosphereModel(
+        pop_o, pop_h;
+        planet_radius = rm, center = c_vec, optical_depth = od,
+        kB = _preset_kb(scale, FT), FT = FT,
+    )
 end
 
 """
@@ -132,7 +139,11 @@ function venus_exosphere(;
         chapman_component = 2,
         FT = FT,
     )
-    return ExosphereModel(pop_co2, pop_o; planet_radius = rv, center = c_vec, optical_depth = od, FT = FT)
+    return ExosphereModel(
+        pop_co2, pop_o;
+        planet_radius = rv, center = c_vec, optical_depth = od,
+        kB = _preset_kb(scale, FT), FT = FT,
+    )
 end
 
 """
@@ -169,7 +180,11 @@ function earth_exosphere(;
         temperature = ConstantTemperature(_scale_temp(900.0, scale, FT); FT = FT),
     )
     sc = ShadowCylinder(; solar_dir = solar_dir, radius = re, half_height = FT(50) * re, FT = FT)
-    return ExosphereModel(pop_h, pop_o; planet_radius = re, center = c_vec, shadow = sc, FT = FT)
+    return ExosphereModel(
+        pop_h, pop_o;
+        planet_radius = re, center = c_vec, shadow = sc,
+        kB = _preset_kb(scale, FT), FT = FT,
+    )
 end
 
 """
@@ -209,7 +224,11 @@ function comet_exosphere(;
         velocity = vel,
         temperature = ConstantTemperature(_scale_temp(100.0, scale, FT); FT = FT),
     )
-    return ExosphereModel(pop; planet_radius = rnuc, center = c_vec, FT = FT)
+    return ExosphereModel(
+        pop;
+        planet_radius = rnuc, center = c_vec,
+        kB = _preset_kb(scale, FT), FT = FT,
+    )
 end
 
 """
@@ -253,5 +272,9 @@ function ganymede_exosphere(;
         ),
     )
     sc = ShadowCylinder(; solar_dir = solar_dir, radius = rg, half_height = FT(30) * rg, FT = FT)
-    return ExosphereModel(pop_o2, pop_h2o; planet_radius = rg, center = c_vec, shadow = sc, FT = FT)
+    return ExosphereModel(
+        pop_o2, pop_h2o;
+        planet_radius = rg, center = c_vec, shadow = sc,
+        kB = _preset_kb(scale, FT), FT = FT,
+    )
 end

@@ -568,9 +568,9 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         neutral = NeutralState(100.0, SVector(0.1, 0.4, 0.0), 0.01)
         m_n = 16.0
 
-        # 1. Photoionization conservation
+        # 1. Photoionization conservation (code units, kB = 1)
         ch_ph = Photoionization(1.0e-5; E_excess = 0.05)
-        ex_ph = compute_exchange(ch_ph, plasma, neutral, m_n; atten = 0.8)
+        ex_ph = compute_exchange(ch_ph, plasma, neutral, m_n; atten = 0.8, kB = 1)
         R_ph = photoionization_rate(1.0e-5, neutral.n, 0.8)
         @test ex_ph.plasma.dn ≈ R_ph
         @test ex_ph.plasma.dn + ex_ph.neutral.dn == 0.0
@@ -579,7 +579,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # 2. Electron-impact ionization conservation (callable rate)
         ch_imp = ElectronImpactIonization(Te -> 2.0e-4 * sqrt(Te); E_ion = 0.1)
-        ex_imp = compute_exchange(ch_imp, plasma, neutral, m_n; n_e = 6.0, T_e = 0.25)
+        ex_imp = compute_exchange(ch_imp, plasma, neutral, m_n; n_e = 6.0, T_e = 0.25, kB = 1)
         R_imp = (2.0e-4 * 0.5) * 6.0 * neutral.n
         @test ex_imp.plasma.dn ≈ R_imp
         @test ex_imp.plasma.dn + ex_imp.neutral.dn == 0.0
@@ -588,7 +588,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # 3. Resonant charge exchange exact conservation
         ch_cx = ResonantChargeExchange(v -> 1.0e-3 * (1.0 + 0.01 * v))
-        ex_cx = compute_exchange(ch_cx, plasma, neutral, m_n)
+        ex_cx = compute_exchange(ch_cx, plasma, neutral, m_n; kB = 1)
         @test ex_cx.plasma.dn == 0.0 && ex_cx.neutral.dn == 0.0
         @test ex_cx.plasma.dmom == -ex_cx.neutral.dmom
         @test ex_cx.plasma.dE == -ex_cx.neutral.dE
@@ -596,7 +596,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         # 4. Non-resonant charge exchange 4-species conservation (H+ + O -> H + O+)
         ion_h = PlasmaState(4.0, SVector(-3.0, 0.2, 0.0), 0.2, 1.0)
         ch_nrcx = NonResonantChargeExchange(2.0e-3; E_defect = 0.02)
-        nr = compute_nonresonant_exchange(ch_nrcx, ion_h, neutral, 16.0)
+        nr = compute_nonresonant_exchange(ch_nrcx, ion_h, neutral, 16.0; kB = 1)
         @test nr.ion_loss.dn + nr.ion_gain.dn == 0.0
         @test nr.neutral_loss.dn + nr.neutral_gain.dn == 0.0
         @test nr.ion_loss.dn + nr.neutral_gain.dn == 0.0
@@ -610,25 +610,25 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # 5. Elastic collision exact conservation & equal-mass resonant CX limit
         ch_el_neq = ElasticCollision(2.0e-3; is_cross_section = true)
-        ex_el_neq = compute_exchange(ch_el_neq, ion_h, neutral, 16.0)
+        ex_el_neq = compute_exchange(ch_el_neq, ion_h, neutral, 16.0; kB = 1)
         @test ex_el_neq.plasma.dn == 0.0 && ex_el_neq.neutral.dn == 0.0
         @test ex_el_neq.plasma.dmom == -ex_el_neq.neutral.dmom
         @test ex_el_neq.plasma.dE == -ex_el_neq.neutral.dE
         # Equal-mass σ_mt = 2 * σ_cx reduces identically to resonant CX!
-        ex_cx_const = compute_exchange(ResonantChargeExchange(1.0e-3), plasma, neutral, 16.0)
-        ex_el_eq = compute_exchange(ElasticCollision(2.0e-3; is_cross_section = true), plasma, neutral, 16.0)
+        ex_cx_const = compute_exchange(ResonantChargeExchange(1.0e-3), plasma, neutral, 16.0; kB = 1)
+        ex_el_eq = compute_exchange(ElasticCollision(2.0e-3; is_cross_section = true), plasma, neutral, 16.0; kB = 1)
         @test isapprox(ex_el_eq.plasma.dmom, ex_cx_const.plasma.dmom; rtol = 1.0e-14)
         @test isapprox(ex_el_eq.plasma.dE, ex_cx_const.plasma.dE; rtol = 1.0e-14)
 
         # Collision frequency mode (Maxwell molecule)
         ch_el_nu = ElasticCollision(1.0e-4; is_cross_section = false)
-        ex_el_nu = compute_exchange(ch_el_nu, ion_h, neutral, 16.0)
+        ex_el_nu = compute_exchange(ch_el_nu, ion_h, neutral, 16.0; kB = 1)
         @test ex_el_nu.plasma.dmom == -ex_el_nu.neutral.dmom
         @test ex_el_nu.plasma.dE == -ex_el_nu.neutral.dE
 
         # 6. Recombination conservation
         ch_rec = Recombination(1.0e-5; E_rad = 0.03)
-        ex_rec = compute_exchange(ch_rec, plasma, neutral, m_n; n_e = 5.0, T_e = 0.1)
+        ex_rec = compute_exchange(ch_rec, plasma, neutral, m_n; n_e = 5.0, T_e = 0.1, kB = 1)
         R_rec = 1.0e-5 * 5.0 * 5.0
         @test ex_rec.plasma.dn ≈ -R_rec
         @test ex_rec.plasma.dn + ex_rec.neutral.dn == 0.0
@@ -637,9 +637,15 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # Combined tuple of channels
         channels = (ch_ph, ch_cx, ch_el_nu, ch_rec)
-        ex_all = compute_exchange(channels, plasma, neutral, m_n; atten = 0.8, n_e = 5.0, T_e = 0.1)
+        ex_all = compute_exchange(channels, plasma, neutral, m_n; atten = 0.8, n_e = 5.0, T_e = 0.1, kB = 1)
         @test ex_all.plasma.dn ≈ ex_ph.plasma.dn + ex_rec.plasma.dn
         @test _alloc_compute_exchange(channels, plasma, neutral, m_n, 0.8) == 0
+
+        # Float32 default kB does not widen to Float64
+        p32 = PlasmaState(5.0f6, SVector(-2.0f5, 0.0f0, 0.0f0), 1.0f5, Float32(16 * Exosphere.U_SI))
+        n32 = NeutralState(1.0f12, SVector(0.0f0, 0.0f0, 0.0f0), 200.0f0)
+        @test (@inferred effective_relative_speed(p32, n32, Float32(16 * Exosphere.U_SI))) isa Float32
+        @test (@inferred compute_exchange(ResonantChargeExchange(2.0f-19), p32, n32, Float32(16 * Exosphere.U_SI))).plasma.dE isa Float32
 
         # Kinetic / Hybrid-PIC kernels
         @test collision_probability(0.0, 0.1) == 0.0
@@ -671,6 +677,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             pop_o;
             planet_radius = 1.0,
             shadow = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0),
+            kB = 1.0,
         )
 
         # 3D Cartesian GriddedNeutralField (one-way tabulated vs two-way)
@@ -679,11 +686,16 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test cell_volume(grid3) ≈ 0.125
         @test cell_center(grid3, CartesianIndex(1, 1, 1)) == SVector(-2.0, -2.0, -2.0)
 
-        field_1way = GriddedNeutralField(grid3, 1; masses = (16.0,), two_way = false, background = exo)
+        field_1way = GriddedNeutralField(grid3, 1; masses = (16.0,), two_way = false, background = exo, kB = 1.0)
         @test coupling_mode(field_1way) === OneWayCoupling()
         @test neutral_sources(field_1way) === nothing
         @test neutral_particles(field_1way) === nothing
         sample_to_grid!(field_1way, exo)
+        # Mismatched kB or mass rejected by sample_to_grid!
+        field_bad_kb = GriddedNeutralField(grid3, 1; masses = (16.0,))
+        @test_throws ArgumentError sample_to_grid!(field_bad_kb, exo)
+        field_bad_m = GriddedNeutralField(grid3, 1; masses = (1.0,), kB = 1.0)
+        @test_throws ArgumentError sample_to_grid!(field_bad_m, exo)
         # Exact match at grid nodes and fallback outside grid
         x_node = cell_center(grid3, CartesianIndex(8, 5, 5))
         @test neutral_state(field_1way, x_node; species = 1).n ≈ neutral_state(exo, x_node; species = 1).n
@@ -693,8 +705,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         # Two-way field with Eulerian source buffer + kinetic particle buffer + RayOpticalDepth
         rod = RayOpticalDepth(; cross_sections = (0.01,), s_max = 4.0, planet_radius = 1.0, n_quad = 8)
         field_2way = GriddedNeutralField(
-            grid3, 1;
-            masses = (16.0,),
+            grid3, exo;
             two_way = true,
             particle_capacity = 16,
             attenuation = rod,
@@ -741,7 +752,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         # SphericalNeutralGrid (1D radial & 2D axisymmetric & 3D)
         r_nodes = collect(range(1.0, 3.0; length = 11))
         sgrid_2d = SphericalNeutralGrid(r_nodes; ntheta = 8, nphi = 1)
-        sfield_2d = GriddedNeutralField(sgrid_2d, 1; masses = (16.0,), two_way = true)
+        sfield_2d = GriddedNeutralField(sgrid_2d, 1; masses = (16.0,), two_way = true, kB = 1.0)
         sample_to_grid!(sfield_2d, exo)
         x_sp = SVector(1.4, 0.6, 0.0)
         @test neutral_density(sfield_2d, x_sp; species = 1) > 0.0
@@ -824,7 +835,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
 
         # ForwardDiff through GriddedNeutralField trilinear interpolation
         g_lin = CartesianNeutralGrid((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0), (4, 4, 4))
-        f_lin = GriddedNeutralField(g_lin, 1)
+        f_lin = GriddedNeutralField(g_lin, 1; masses = (1.0,), kB = 1.0)
         for idx in CartesianIndices((4, 4, 4))
             xc = cell_center(g_lin, idx)
             f_lin.n[idx, 1] = 2.0 * xc[1] - 3.0 * xc[2] + 5.0 * xc[3] + 20.0
@@ -992,7 +1003,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test photo_attenuation(exo_off, SVector(3.5, 0.0, 0.0)) ≈ od_ch.min_production
         @test photo_attenuation(exo_off, SVector(6.5, 0.0, 0.0)) > 0.5
         sg = SphericalNeutralGrid(collect(1.0:0.5:3.0); ntheta = 4, nphi = 4, center = (10.0, 0.0, 0.0))
-        gf = GriddedNeutralField(sg, 1; attenuation = OpticalDepth(; cross_sections = (0.05,)), planet_radius = 1.0)
+        gf = GriddedNeutralField(sg, 1; masses = (1.0,), attenuation = OpticalDepth(; cross_sections = (0.05,)), planet_radius = 1.0, kB = 1.0)
         gf.n .= 1.0
         @test neutral_state(gf, SVector(10.5, 0.0, 0.0)).n == 0.0
         @test isfinite(photo_attenuation(gf, SVector(12.0, 0.0, 0.0)))
@@ -1060,19 +1071,56 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test vor_code(0.5) ≈ to_code_units(sc_m, vor_o(from_code_units(sc_m, 0.5, :temperature)), :rate_coefficient)
         @test sn_code(0.5) ≈ to_code_units(sc_m, sn_oo(from_code_units(sc_m, 0.5, :temperature)), :rate_coefficient)
 
-        # 3. Planetary presets (SI & UnitScale code units)
+        # 3. Planetary presets (SI & UnitScale physical equivalence)
         for pfn in (mars_exosphere, venus_exosphere, earth_exosphere, comet_exosphere, ganymede_exosphere)
             exo_si = pfn()
             exo_cd = pfn(; scale = sc_m)
             @test isbits(exo_si) && isbits(exo_cd)
+            @test exo_si.kB ≈ Exosphere.KB_SI
+            @test exo_cd.kB == 1.0
             @test neutral_density(exo_si, 1.2 * exo_si.Rp) > 0.0
             @test neutral_density(exo_cd, 1.2 * exo_cd.Rp) > 0.0
             @test isfinite(photo_attenuation(exo_cd, SVector(1.5 * exo_cd.Rp, 0.0, 0.0)))
         end
 
+        # Exact SI vs normalized physical equivalence on mars_exosphere()
+        mars_si = mars_exosphere()
+        mars_cd = mars_exosphere(; scale = sc_m)
+        x_si = SVector(3.39e6 + 4.0e5, 2.0e5, 1.0e5)
+        x_cd = x_si / sc_m.L0
+        @test from_code_units(sc_m, neutral_density(mars_cd, x_cd), :density) ≈
+            neutral_density(mars_si, x_si)
+        @test photo_attenuation(mars_cd, x_cd) ≈ photo_attenuation(mars_si, x_si)
+
+        ion_si = PlasmaState(5.0e6, SVector(-2.0e5, 3.0e4, 0.0), 1.0e5, 16.0 * Exosphere.U_SI)
+        ion_cd = PlasmaState(
+            to_code_units(sc_m, ion_si.n, :density),
+            ion_si.u / sc_m.v0,
+            to_code_units(sc_m, ion_si.T, :temperature),
+            to_code_units(sc_m, ion_si.m, :mass),
+        )
+        ch_si = (Photoionization(2.0e-7), ResonantChargeExchange(lindsay_stebbings_cx(:O_O)))
+        ch_cd = (
+            Photoionization(to_code_units(sc_m, 2.0e-7, :frequency)),
+            ResonantChargeExchange(lindsay_stebbings_cx(:O_O; scale = sc_m)),
+        )
+        src_si = couple_point!(mars_si, x_si, ch_si, ion_si; species = 1)
+        src_cd = couple_point!(mars_cd, x_cd, ch_cd, ion_cd; species = 1)
+        @test isapprox(from_code_units(sc_m, src_cd.dn, :number_rate), src_si.dn; rtol = 1.0e-12)
+        @test isapprox(
+            SVector(
+                from_code_units(sc_m, src_cd.dmom[1], :momentum_rate),
+                from_code_units(sc_m, src_cd.dmom[2], :momentum_rate),
+                from_code_units(sc_m, src_cd.dmom[3], :momentum_rate),
+            ),
+            src_si.dmom;
+            rtol = 1.0e-12,
+        )
+        @test isapprox(from_code_units(sc_m, src_cd.dE, :energy_rate), src_si.dE; rtol = 1.0e-12)
+
         # 4. Four-species NonResonantChargeExchange in couple_point! + SoA NeutralSourceBuffer
         g4 = CartesianNeutralGrid((-2.0, -2.0, -2.0), (0.5, 0.5, 0.5), (9, 9, 9))
-        gf4 = GriddedNeutralField(g4, 2; masses = (16.0, 1.0), two_way = true)
+        gf4 = GriddedNeutralField(g4, 2; masses = (16.0, 1.0), two_way = true, kB = 1.0)
         fill!(gf4.n, 50.0)
         fill!(gf4.u, SVector(0.1, 0.0, 0.0))
         fill!(gf4.T, 0.02)

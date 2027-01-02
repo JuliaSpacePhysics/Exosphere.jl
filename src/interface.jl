@@ -447,10 +447,15 @@ Return the kinetic neutral particle buffer of `model`, or `nothing` when absent.
 # Dimensionless Code-Unit Scaling Utility
 # ------------------------------------------------------------------------------
 
+@inline _model_kb(::AbstractNeutralModel) = KB_SI
+
+@inline _resolve_kb(::Nothing, ref::Number) = oftype(float(one(real(typeof(ref / ref)))), KB_SI)
+@inline _resolve_kb(kB::Real, ref::Number) = oftype(float(one(real(typeof(ref / ref)))), kB)
+@inline _resolve_kb(kB::Number, ::Number) = kB
+
 """
     UnitScale{FT<:AbstractFloat}
-    UnitScale(; length = 1.0, density = 1.0, velocity = 1.0, mass = MP_SI,
-              temperature = nothing, FT = Float64)
+    UnitScale(; length = 1.0, density = 1.0, velocity = 1.0, mass = MP_SI, FT = Float64)
 
 Reference scales for converting between physical (SI or `Unitful.Quantity` via
 `ExosphereUnitfulExt`) and dimensionless simulation code units:
@@ -459,7 +464,7 @@ Reference scales for converting between physical (SI or `Unitful.Quantity` via
 - `v0`: reference velocity [m/s]
 - `m0`: reference particle mass [kg]
 - `t0 = L0 / v0`: reference time [s]
-- `T0`: reference temperature energy `k_B * T` [J] (defaults to `m0 * v0^2`)
+- `T0 = m0 * v0^2`: reference thermal energy `k_B * T` [J]
 """
 struct UnitScale{FT <: AbstractFloat}
     L0::FT
@@ -475,7 +480,6 @@ function UnitScale(;
         density::Number = 1.0,
         velocity::Number = 1.0,
         mass::Number = MP_SI,
-        temperature::Union{Nothing, Number} = nothing,
         FT::Type{<:AbstractFloat} = Float64,
     )
     L0 = FT(si_length(length))
@@ -487,8 +491,7 @@ function UnitScale(;
     (v0 > 0 && isfinite(v0)) || throw(ArgumentError("UnitScale requires finite velocity > 0"))
     (m0 > 0 && isfinite(m0)) || throw(ArgumentError("UnitScale requires finite mass > 0"))
     t0 = L0 / v0
-    T0 = temperature === nothing ? m0 * v0 * v0 : FT(si_energy(temperature))
-    (T0 > 0 && isfinite(T0)) || throw(ArgumentError("UnitScale requires finite temperature > 0"))
+    T0 = m0 * v0 * v0
     return UnitScale{FT}(L0, n0, v0, m0, t0, T0)
 end
 

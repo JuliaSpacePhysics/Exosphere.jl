@@ -412,29 +412,34 @@ struct GriddedNeutralField{
     attenuation::Atten
     background::BG
     Rp::FT
+    kB::FT
 end
+
+@inline _model_kb(f::GriddedNeutralField) = f.kB
 
 function GriddedNeutralField(
         grid::AbstractNeutralGrid,
         nspecies::Integer;
-        masses::Union{Nothing, AbstractVector{<:Real}, Tuple{Vararg{Real}}} = nothing,
+        masses::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}},
         two_way::Bool = false,
         particle_capacity::Integer = 0,
         attenuation::AbstractAttenuation = NoAttenuation(),
         background::Union{Nothing, AbstractNeutralModel} = nothing,
         planet_radius::Real = 0.0,
+        kB::Real = KB_SI,
         FT::Type{<:AbstractFloat} = Float64,
     )
     ns = Int(nspecies)
     ns >= 1 || throw(ArgumentError("GriddedNeutralField requires nspecies >= 1"))
+    kB_f = FT(kB)
+    (isfinite(kB_f) && kB_f > zero(FT)) ||
+        throw(ArgumentError("GriddedNeutralField requires finite kB > 0 (got $kB)"))
     dims = _grid_dims(grid)
     shape = (dims..., ns)
     n_arr = zeros(FT, shape)
     u_arr = fill(SVector{3, FT}(zero(FT), zero(FT), zero(FT)), shape)
     T_arr = zeros(FT, shape)
-    m_vec = if masses === nothing
-        ones(FT, ns)
-    elseif masses isa Tuple
+    m_vec = if masses isa Tuple
         length(masses) == ns ||
             throw(ArgumentError("GriddedNeutralField: masses length must equal nspecies"))
         SVector{length(masses), FT}(ntuple(i -> FT(masses[i]), Val(length(masses))))
@@ -455,7 +460,32 @@ function GriddedNeutralField(
         typeof(grid), typeof(n_arr), typeof(u_arr), typeof(T_arr), typeof(m_vec),
         typeof(src), typeof(pbuf), typeof(attenuation), typeof(background), FT,
     }(
-        grid, n_arr, u_arr, T_arr, m_vec, src, pbuf, attenuation, background, FT(planet_radius),
+        grid, n_arr, u_arr, T_arr, m_vec, src, pbuf, attenuation, background, FT(planet_radius), kB_f,
+    )
+end
+
+function GriddedNeutralField(
+        grid::AbstractNeutralGrid,
+        model::ExosphereModel{MFT};
+        two_way::Bool = false,
+        particle_capacity::Integer = 0,
+        attenuation::AbstractAttenuation = model.attenuation,
+        background::Union{Nothing, AbstractNeutralModel} = nothing,
+        planet_radius::Real = model.Rp,
+        FT::Type{<:AbstractFloat} = MFT,
+    ) where {MFT}
+    ns = n_components(model)
+    masses = [FT(species_mass(model, s)) for s in 1:ns]
+    return GriddedNeutralField(
+        grid, ns;
+        masses = masses,
+        two_way = two_way,
+        particle_capacity = particle_capacity,
+        attenuation = attenuation,
+        background = background,
+        planet_radius = planet_radius,
+        kB = model.kB,
+        FT = FT,
     )
 end
 
@@ -739,11 +769,12 @@ end
 
 @inline function local_vdf(
         f::GriddedNeutralField, loc::Union{CartesianIndex, AbstractVector{<:Real}};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1, kB::Union{Nothing, Number} = nothing,
     )
-    ns = neutral_state(f, loc; t = t, species = species, kB = kB)
+    kb = kB === nothing ? f.kB : kB
+    ns = neutral_state(f, loc; t = t, species = species, kB = kb)
     sp = NeutralSpecies(; m = species_mass(f, species))
-    return _local_vdf_from_uT(sp, ns.u, ns.T, kB)
+    return _local_vdf_from_uT(sp, ns.u, ns.T, kb)
 end
 
 @inline function local_scale_height(
@@ -1011,7 +1042,7 @@ Populate `field.n`, `field.u`, and `field.T` at every cell center from `model`, 
 seamless transition from a static one-way exosphere to a two-way dynamic grid.
 """
 function sample_to_grid!(
-        field::GriddedNeutralField, model::AbstractNeutralModel; t = nothing, kB::Number = 1,
+        field::GriddedNeutralField, model::AbstractNeutralModel; t = nothing,
     )
     ns = n_components(field)
     ns == n_components(model) || throw(
@@ -1019,12 +1050,27 @@ function sample_to_grid!(
             "sample_to_grid!: species count mismatch ($(ns) vs $(n_components(model)))",
         ),
     )
+    mkb = _model_kb(model)
+    isapprox(Float64(field.kB), Float64(mkb); rtol = 1.0e-5) || throw(
+        ArgumentError(
+            "sample_to_grid!: thermal convention mismatch (field kB = $(field.kB) vs model kB = $(mkb))",
+        ),
+    )
+    for s in 1:ns
+        mf = Float64(species_mass(field, s))
+        mm = Float64(species_mass(model, s))
+        isapprox(mf, mm; rtol = 1.0e-5) || throw(
+            ArgumentError(
+                "sample_to_grid!: mass mismatch for species $s (field = $mf vs model = $mm)",
+            ),
+        )
+    end
     FT = eltype(field.n)
     dims = _grid_dims(field.grid)
     for s in 1:ns
         for idx in CartesianIndices(dims)
             x = cell_center(field.grid, idx)
-            st = neutral_state(model, x; t = t, species = s, kB = kB)
+            st = neutral_state(model, x; t = t, species = s)
             @inbounds begin
                 field.n[idx, s] = FT(st.n)
                 field.u[idx, s] = SVector{3, FT}(FT(st.u[1]), FT(st.u[2]), FT(st.u[3]))
