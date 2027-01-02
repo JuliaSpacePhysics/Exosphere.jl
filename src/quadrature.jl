@@ -11,8 +11,7 @@ const _MAX_CUBE_DEPTH = 8
         comp, od, Rp::FT, inv_Rp::FT, rref::FT, inv_rref::FT, idx::Int,
     ) where {FT}
     n = _component_density(comp, Rp, inv_Rp, rref, inv_rref)
-    n0_ref = comp isa NeutralComponentCode ? FT(comp.n0) :
-        _component_density(comp, Rp, inv_Rp, Rp, inv_Rp)
+    n0_ref = _component_density(comp, Rp, inv_Rp, Rp, inv_Rp)
     n <= FT(1.0e-20) * max(n0_ref, FT(1.0e-30)) && return FT(1.0e30)
     h = _scale_height_comp(comp, od, rref, idx)
     return h > zero(FT) ? FT(h) : FT(1.0e30)

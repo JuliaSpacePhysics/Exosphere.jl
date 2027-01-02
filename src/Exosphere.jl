@@ -47,19 +47,19 @@ export pdf, thermal_speed, vdf_temperature, temperature_perp_para
 # Profiles, kinematics & populations
 export ExponentialProfile, PowerLawProfile, ChamberlainProfile
 export KineticChamberlainProfile, chamberlain_partition, jeans_escape_flux
-export ExosphereProfile, exosphere_profile, neutral_density, local_scale_height
+export ExosphereProfile, neutral_density, local_scale_height
 export DayNightProfile, PlumeProfile, CompositeProfile
 export TabulatedRadialProfile, TimeDependentProfile
 export ZeroVelocity, ConstantVelocity, CorotationVelocity, RadialOutflowVelocity
 export ConstantTemperature, DayNightTemperature
 export neutral_velocity, neutral_temperature
-export NeutralPopulation, NeutralComponentCode
+export NeutralPopulation
 
 # Attenuation & ExosphereModel
 export NoAttenuation, ShadowCylinder, OpticalDepth, RayOpticalDepth
-export ExosphereModel, build_exosphere_model
+export ExosphereModel
 export in_shadow, shadow_factor
-export n_components, exo_component_density, exo_density, exo_scale_height
+export n_components
 export chapman_function, photo_attenuation
 
 # Sources & conservative charge-neutral interactions
@@ -108,24 +108,11 @@ end
 
 @setup_workload begin
     @compile_workload begin
-        ep = exosphere_profile(; n0 = 1.0, r0 = 1.0, H = 0.5)
+        ep = ExosphereProfile(; n0 = 1.0, r0 = 1.0, H = 0.5)
         _ = ep(1.5, 0.2, 0.0)
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0)
         _ = shadow_factor(sc, -1.5, 0.0, 0.0)
-        c = NeutralComponentCode(:exponential, 1.0, 0.5, 0.0, 0.1, "H")
-        od = OpticalDepth(; cross_sections = [1.0e-2], chapman = true)
-        exo = build_exosphere_model(; planet_radius = 1.0, components = [c], optical_depth = od)
-        n = exo_density(exo, 1.5)
-        att = photo_attenuation(exo, SVector(1.5, 0.0, 0.0), 1.5)
-        _ = photoionization_rate(1.0e-6, n, att)
-        _ = charge_exchange_rate(1.0e-18, 1.0, n, 1.0e5)
-        sumN = zeros(1)
-        sumNA = zeros(1)
-        _ = integrate_exosphere_box!(
-            sumN, sumNA, exo, SVector(1.5, 0.0, 0.0), SVector(0.2, 0.2, 0.2), 0, 1.0,
-        )
 
-        # Modern isbits tuple ExosphereModel & one-way couple_point!
         sp_o = NeutralSpecies(; m = 16.0)
         pop_o = NeutralPopulation(
             sp_o,
@@ -134,6 +121,15 @@ end
         )
         od_s = OpticalDepth(; cross_sections = (0.05,), chapman = true)
         exo_s = ExosphereModel(pop_o; planet_radius = 1.0, optical_depth = od_s)
+        n = neutral_density(exo_s, 1.5)
+        att = photo_attenuation(exo_s, SVector(1.5, 0.0, 0.0), 1.5)
+        _ = photoionization_rate(1.0e-6, n, att)
+        _ = charge_exchange_rate(1.0e-18, 1.0, n, 1.0e5)
+        sumN = zeros(1)
+        sumNA = zeros(1)
+        _ = integrate_exosphere_box!(
+            sumN, sumNA, exo_s, SVector(1.5, 0.0, 0.0), SVector(0.2, 0.2, 0.2), 0, 1.0,
+        )
         ion = PlasmaState(5.0, SVector(-2.0, 0.0, 0.0), 0.1, 16.0)
         ch = (Photoionization(1.0e-6), ResonantChargeExchange(2.0e-3))
         _ = couple_point!(exo_s, SVector(1.5, 0.0, 0.0), ch, ion; species = 1)

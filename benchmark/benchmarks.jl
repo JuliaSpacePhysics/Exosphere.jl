@@ -9,37 +9,9 @@ let
     exp_p = ExponentialProfile(10.0, 1.0, 0.5)
     pl_p = PowerLawProfile(10.0, 1.0, 2.0)
     ch_p = ChamberlainProfile(10.0, 1.0, 2.0)
-    ep = exosphere_profile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
-    haser = exosphere_profile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
+    ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
+    haser = ExosphereProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
 
-    c1 = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-    c2 = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.01, "H")
-    c3 = NeutralComponentCode(:chamberlain, 50.0, 1.5, 0.0, 0.01, "He")
-    comps = [c1, c2, c3]
-
-    sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0, half_height = 5.0)
-    od_plain = OpticalDepth(;
-        cross_sections = [0.05, 0.01, 0.02],
-        solar_dir = (1.0, 0.0, 0.0),
-        chapman = false,
-    )
-    od_chapman = OpticalDepth(;
-        cross_sections = [0.05, 0.01, 0.02],
-        solar_dir = (1.0, 0.0, 0.0),
-        chapman = true,
-    )
-
-    exo_shadow = build_exosphere_model(;
-        planet_radius = 1.0, components = comps, shadow = sc, inner_radius = 1.0,
-    )
-    exo_optical = build_exosphere_model(;
-        planet_radius = 1.0, components = comps, optical_depth = od_plain, inner_radius = 1.0,
-    )
-    exo_chapman = build_exosphere_model(;
-        planet_radius = 1.0, components = comps, optical_depth = od_chapman, inner_radius = 1.0,
-    )
-
-    # Tuple-backed isbits ExosphereModel (same 3 species)
     pop1 = NeutralPopulation(
         NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
         temperature = ConstantTemperature(0.01),
@@ -52,12 +24,23 @@ let
         NeutralSpecies(; m = 4.0), ChamberlainProfile(50.0, 1.0, 1.5);
         temperature = ConstantTemperature(0.01),
     )
-    exo_tuple = ExosphereModel(
-        pop1, pop2, pop3;
-        planet_radius = 1.0,
-        optical_depth = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = true),
-        inner_radius = 1.0,
+
+    sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0, half_height = 5.0)
+    od_plain = OpticalDepth(;
+        cross_sections = (0.05, 0.01, 0.02),
+        solar_dir = (1.0, 0.0, 0.0),
+        chapman = false,
     )
+    od_chapman = OpticalDepth(;
+        cross_sections = (0.05, 0.01, 0.02),
+        solar_dir = (1.0, 0.0, 0.0),
+        chapman = true,
+    )
+
+    exo_shadow = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, shadow = sc, inner_radius = 1.0)
+    exo_optical = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_plain, inner_radius = 1.0)
+    exo_chapman = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_chapman, inner_radius = 1.0)
+    exo_tuple = exo_chapman
     exo_ray = ExosphereModel(
         pop1, pop2, pop3;
         planet_radius = 1.0,
@@ -83,8 +66,8 @@ let
     SUITE["profiles"]["chamberlain_density"] = @benchmarkable neutral_density($ch_p, 2.0)
     SUITE["profiles"]["exosphere_profile_3d"] = @benchmarkable $ep(1.5, 0.2, -0.1)
     SUITE["profiles"]["haser_profile_3d"] = @benchmarkable $haser(3.0, 0.5, -0.2)
-    SUITE["profiles"]["exo_density_3comp"] = @benchmarkable exo_density($exo_chapman, 1.5)
-    SUITE["profiles"]["exo_density_3comp_tuple"] = @benchmarkable exo_density($exo_tuple, 1.5)
+    SUITE["profiles"]["exo_density_3comp"] = @benchmarkable neutral_density($exo_chapman, 1.5)
+    SUITE["profiles"]["exo_density_3comp_tuple"] = @benchmarkable neutral_density($exo_tuple, 1.5)
 
     # 2. Shadow & EUV optical-depth / Chapman / Ray attenuation
     SUITE["attenuation"] = BenchmarkGroup(["attenuation"])
@@ -138,7 +121,7 @@ let
         s = 0.0
         @inbounds for x in $pts
             r = hypot(x[1], x[2], x[3])
-            n = exo_density($exo_chapman, r)
+            n = neutral_density($exo_chapman, r)
             att = photo_attenuation($exo_chapman, x, r)
             s += photoionization_rate(1.0e-6, n, att)
         end

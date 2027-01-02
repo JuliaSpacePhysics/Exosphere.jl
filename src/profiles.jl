@@ -3,10 +3,6 @@
 # (Allocation-Free / GPU-Friendly / AD-Safe)
 # ==============================================================================
 
-const _EXO_EXPONENTIAL = 1
-const _EXO_POWERLAW = 2
-const _EXO_CHAMBERLAIN = 3
-
 @inline function _fast_pow(base::Number, k::Real)
     k == 0 && return one(base)
     k == 1 && return base
@@ -360,13 +356,17 @@ end
 end
 
 """
-    ExosphereProfile{FT<:AbstractFloat}(n0, r0, inv_H, center, power)
+    ExosphereProfile{FT<:AbstractFloat}
+    ExosphereProfile(; n0 = 1.0, r0 = 1.0, H = 0.5, center = (0.0, 0.0, 0.0),
+                     power = 0.0, FT = Float64)
 
-Concrete, allocation-free radial neutral density/rate profile for planetary exospheres and
-cometary comae:
-`p(x) = n0 * (r0 / max(r, r0))^power * exp(-max(r - r0, 0) * inv_H)`.
-Callable on 1D `(x,)`, 2D `(x, y)`, and 3D `(x, y, z)` coordinates; construct via
-[`exosphere_profile`](@ref).
+Radial neutral density profile combining a power-law and exponential envelope:
+`p(x) = n0 * (r0 / max(r, r0))^power * exp(-max(r - r0, 0) / H)`.
+
+- `power = 0`, `H > 0`: exponential planetary exosphere.
+- `power = 2`, `H = Inf`: cometary `1 / r^2` Haser-limit coma.
+
+Callable on 1D `(x,)`, 2D `(x, y)`, and 3D `(x, y, z)` coordinates.
 """
 struct ExosphereProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
     n0::FT
@@ -376,15 +376,7 @@ struct ExosphereProfile{FT <: AbstractFloat} <: AbstractNeutralProfile
     power::FT
 end
 
-"""
-    exosphere_profile(; n0 = 1.0, r0 = 1.0, H = 0.5, center = (0.0, 0.0, 0.0),
-                      power = 0.0, FT = Float64) -> ExosphereProfile{FT}
-
-Construct a radial neutral envelope profile:
-- `power = 0`, `H > 0`: exponential planetary exosphere `n0 * exp(-max(r - r0, 0) / H)`.
-- `power = 2`, `H = Inf`: cometary `1 / r^2` Haser-limit coma.
-"""
-function exosphere_profile(;
+function ExosphereProfile(;
         n0::Real = 1.0,
         r0::Real = 1.0,
         H::Real = 0.5,
@@ -398,14 +390,14 @@ function exosphere_profile(;
     p_f = FT(power)
     c_f = (FT(center[1]), FT(center[2]), FT(center[3]))
     (isfinite(n0_f) && n0_f >= zero(FT)) ||
-        throw(ArgumentError("exosphere_profile requires finite n0 >= 0 (got $n0)"))
+        throw(ArgumentError("ExosphereProfile requires finite n0 >= 0 (got $n0)"))
     (isfinite(r0_f) && r0_f > zero(FT)) ||
-        throw(ArgumentError("exosphere_profile requires finite r0 > 0 (got $r0)"))
-    (H_f > zero(FT)) || throw(ArgumentError("exosphere_profile requires H > 0 (got $H)"))
+        throw(ArgumentError("ExosphereProfile requires finite r0 > 0 (got $r0)"))
+    (H_f > zero(FT)) || throw(ArgumentError("ExosphereProfile requires H > 0 (got $H)"))
     (isfinite(p_f) && p_f >= zero(FT)) ||
-        throw(ArgumentError("exosphere_profile requires finite power >= 0 (got $power)"))
+        throw(ArgumentError("ExosphereProfile requires finite power >= 0 (got $power)"))
     all(isfinite, c_f) ||
-        throw(ArgumentError("exosphere_profile requires finite center (got $center)"))
+        throw(ArgumentError("ExosphereProfile requires finite center (got $center)"))
     inv_H = isinf(H_f) ? zero(FT) : inv(H_f)
     return ExosphereProfile{FT}(n0_f, r0_f, inv_H, c_f, p_f)
 end
@@ -1155,68 +1147,4 @@ end
     end
     FT = float(promote_type(typeof(species.m), eltype(u)))
     return ColdNeutral{FT}(SVector{3, FT}(FT(u[1]), FT(u[2]), FT(u[3])))
-end
-
-# ------------------------------------------------------------------------------
-# Legacy v0.1.0 NeutralComponentCode (Backwards-Compatible Bridge)
-# ------------------------------------------------------------------------------
-
-"""
-    NeutralComponentCode(profile::Symbol, n0, H, k, T0, name = "neutral")
-
-Code-unit specification of one neutral exosphere component, where `profile` is one of
-`:exponential`, `:powerlaw`, or `:chamberlain` (internally encoded as `kind` `1`, `2`, `3`),
-`n0` is the surface density at `planet_radius`, `H` is the exponential/Chamberlain scale
-parameter, `k` is the power-law exponent, and `T0 > 0` is the neutral temperature.
-"""
-struct NeutralComponentCode
-    kind::Int
-    n0::Float64
-    H::Float64
-    inv_H::Float64
-    k::Float64
-    T0::Float64
-    name::String
-end
-
-NeutralComponentCode(
-    kind::Int, n0::Float64, H::Float64, k::Float64, T0::Float64, name::String,
-) = NeutralComponentCode(kind, n0, H, H > 0.0 ? inv(H) : 0.0, k, T0, name)
-
-function NeutralComponentCode(
-        profile::Symbol, n0::Real, H::Real, k::Real, T0::Real,
-        name::AbstractString = "neutral",
-    )
-    kind = profile === :exponential ? _EXO_EXPONENTIAL :
-        profile === :powerlaw ? _EXO_POWERLAW :
-        profile === :chamberlain ? _EXO_CHAMBERLAIN :
-        throw(ArgumentError("NeutralComponentCode: unknown profile :$profile"))
-    Hf = Float64(H)
-    (kind != _EXO_POWERLAW && Hf <= 0.0) &&
-        throw(ArgumentError("NeutralComponentCode $name: profile :$profile needs H > 0"))
-    T0f = Float64(T0)
-    T0f > 0.0 || throw(ArgumentError("NeutralComponentCode $name: T0 must be positive"))
-    inv_H = Hf > 0.0 ? inv(Hf) : 0.0
-    return NeutralComponentCode(kind, Float64(n0), Hf, inv_H, Float64(k), T0f, String(name))
-end
-
-function NeutralPopulation(
-        c::NeutralComponentCode,
-        planet_radius::Real;
-        center::NTuple{3, Real} = (0.0, 0.0, 0.0),
-        mass::Real = 1.0,
-        velocity::AbstractVelocityModel = ZeroVelocity(),
-        FT::Type{<:AbstractFloat} = Float64,
-    )
-    prof = if c.kind == _EXO_EXPONENTIAL
-        ExponentialProfile(c.n0, planet_radius, c.H; center = center, FT = FT)
-    elseif c.kind == _EXO_POWERLAW
-        PowerLawProfile(c.n0, planet_radius, c.k; center = center, FT = FT)
-    else
-        ChamberlainProfile(c.n0, planet_radius, c.H; center = center, FT = FT)
-    end
-    sp = NeutralSpecies(; m = FT(mass))
-    return NeutralPopulation(
-        sp, prof; velocity = velocity, temperature = ConstantTemperature(c.T0; FT = FT),
-    )
 end

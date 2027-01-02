@@ -27,18 +27,18 @@ function _alloc_shadow_factor(sc, x)
 end
 
 function _alloc_exo_component_density(exo, r, c)
-    exo_component_density(exo, r, c)
-    return @allocated exo_component_density(exo, r, c)
+    neutral_density(exo, r; species = c)
+    return @allocated neutral_density(exo, r; species = c)
 end
 
 function _alloc_exo_density(exo, r)
-    exo_density(exo, r)
-    return @allocated exo_density(exo, r)
+    neutral_density(exo, r)
+    return @allocated neutral_density(exo, r)
 end
 
 function _alloc_exo_scale_height(exo, r, c)
-    exo_scale_height(exo, r, c)
-    return @allocated exo_scale_height(exo, r, c)
+    local_scale_height(exo, r; species = c)
+    return @allocated local_scale_height(exo, r; species = c)
 end
 
 function _alloc_chapman(xp, cos_sza)
@@ -166,11 +166,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test_throws ArgumentError ChamberlainProfile(1.0, 0.0, 2.0)
         @test_throws ArgumentError ChamberlainProfile(1.0, 1.0, Inf)
 
-        @test_throws ArgumentError exosphere_profile(; n0 = -1.0)
-        @test_throws ArgumentError exosphere_profile(; r0 = 0.0)
-        @test_throws ArgumentError exosphere_profile(; H = 0.0)
-        @test_throws ArgumentError exosphere_profile(; power = -1.0)
-        @test_throws ArgumentError exosphere_profile(; center = (NaN, 0.0, 0.0))
+        @test_throws ArgumentError ExosphereProfile(; n0 = -1.0)
+        @test_throws ArgumentError ExosphereProfile(; r0 = 0.0)
+        @test_throws ArgumentError ExosphereProfile(; H = 0.0)
+        @test_throws ArgumentError ExosphereProfile(; power = -1.0)
+        @test_throws ArgumentError ExosphereProfile(; center = (NaN, 0.0, 0.0))
 
         # Clamping at r <= r0 and H = Inf exponential limit
         exp_inf = ExponentialProfile(5.0, 1.0, Inf)
@@ -182,16 +182,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test neutral_density(pl, 0.8) == 7.0
         ch = ChamberlainProfile(7.0, 1.5, 2.0)
         @test neutral_density(ch, 0.8) == 7.0
-        ep = exosphere_profile(; n0 = 4.0, r0 = 1.5, H = 0.5, power = 2.0)
+        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.5, H = 0.5, power = 2.0)
         @test ep(1.0) == 4.0
         @test local_scale_height(ep, 2.0) ≈ inv(2.0 / 2.0 + inv(0.5))
 
-        # NeutralComponentCode, ShadowCylinder, OpticalDepth & build_exosphere_model validation
-        @test_throws ArgumentError NeutralComponentCode(:unknown, 1.0, 0.5, 0.0, 1.0)
-        @test_throws ArgumentError NeutralComponentCode(:exponential, 1.0, 0.0, 0.0, 1.0, "O")
-        @test_throws ArgumentError NeutralComponentCode(:chamberlain, 1.0, 0.0, 0.0, 1.0, "He")
-        @test_throws ArgumentError NeutralComponentCode(:powerlaw, 1.0, 0.0, 2.0, 0.0, "H")
-
+        # ShadowCylinder, OpticalDepth & ExosphereModel validation
         @test_throws ArgumentError ShadowCylinder(; solar_dir = (0.0, 0.0, 0.0))
         @test_throws ArgumentError ShadowCylinder(; solar_dir = [1.0, 0.0])
 
@@ -204,31 +199,35 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test_throws ArgumentError OpticalDepth(; cross_sections = [0.1], tau_cutoff = 0.0)
         @test_throws ArgumentError OpticalDepth(; cross_sections = [0.1], min_production = 1.5)
 
-        c1 = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-        c_zero_k = NeutralComponentCode(:powerlaw, 10.0, 0.0, 0.0, 0.01, "Flat")
+        p1 = NeutralPopulation(
+            NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
+            temperature = ConstantTemperature(0.01),
+        )
+        p_zero_k = NeutralPopulation(
+            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 0.0);
+            temperature = ConstantTemperature(0.01),
+        )
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0)
         od = OpticalDepth(; cross_sections = [0.05], chapman = true)
-        @test_throws ArgumentError build_exosphere_model(;
-            planet_radius = 1.0, components = [c1], shadow = sc, optical_depth = od,
+        @test_throws ArgumentError ExosphereModel(
+            p1; planet_radius = 1.0, shadow = sc, optical_depth = od,
         )
-        @test_throws ArgumentError build_exosphere_model(;
-            planet_radius = 1.0, components = NeutralComponentCode[],
-        )
-        @test_throws ArgumentError build_exosphere_model(;
-            planet_radius = 1.0, components = [c1, c_zero_k], optical_depth = od,
+        @test_throws ArgumentError ExosphereModel(NeutralPopulation[]; planet_radius = 1.0)
+        @test_throws ArgumentError ExosphereModel(
+            p1, p_zero_k; planet_radius = 1.0, optical_depth = od,
         )
         od_zero_h = OpticalDepth(; cross_sections = [0.05])
-        @test_throws ArgumentError build_exosphere_model(;
-            planet_radius = 1.0, components = [c_zero_k], optical_depth = od_zero_h,
+        @test_throws ArgumentError ExosphereModel(
+            p_zero_k; planet_radius = 1.0, optical_depth = od_zero_h,
         )
 
         # Unattenuated ExosphereModel & BoundsError
-        exo_plain = build_exosphere_model(; planet_radius = 1.0, components = [c1])
+        exo_plain = ExosphereModel([p1]; planet_radius = 1.0)
         @test photo_attenuation(exo_plain, SVector(-2.0, 0.0, 0.0), 2.0) == 1.0
         @test exo_plain.shadow === nothing
         @test exo_plain.optical === nothing
-        @test_throws BoundsError exo_scale_height(exo_plain, 1.5, 0)
-        @test_throws BoundsError exo_scale_height(exo_plain, 1.5, 2)
+        @test_throws BoundsError local_scale_height(exo_plain, 1.5; species = 0)
+        @test_throws BoundsError local_scale_height(exo_plain, 1.5; species = 2)
 
         # Explicit scale_heights & chapman_component override
         od_custom = OpticalDepth(;
@@ -237,12 +236,13 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             chapman = true,
             chapman_component = 2,
         )
-        c2 = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.01, "H")
-        exo_custom = build_exosphere_model(;
-            planet_radius = 1.0, components = [c1, c2], optical_depth = od_custom,
+        p2 = NeutralPopulation(
+            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0);
+            temperature = ConstantTemperature(0.01),
         )
-        @test exo_scale_height(exo_custom, 2.0, 1) ≈ 0.4
-        @test exo_scale_height(exo_custom, 2.0, 2) ≈ 1.0
+        exo_custom = ExosphereModel(p1, p2; planet_radius = 1.0, optical_depth = od_custom)
+        @test local_scale_height(exo_custom, 2.0; species = 1) ≈ 0.4
+        @test local_scale_height(exo_custom, 2.0; species = 2) ≈ 1.0
         @test exo_custom.optical.chapman_component == 2
 
         # Non-Chapman grazing shadow, tau_cutoff, and chapman_tau_max branches
@@ -252,9 +252,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             min_production = 1.0e-5,
             tau_cutoff = 2.0,
         )
-        exo_cut = build_exosphere_model(;
-            planet_radius = 1.0, components = [c1], optical_depth = od_cut,
-        )
+        exo_cut = ExosphereModel(p1; planet_radius = 1.0, optical_depth = od_cut)
         @test photo_attenuation(exo_cut, SVector(-1.5, 0.5, 0.0), hypot(-1.5, 0.5)) == 1.0e-5
         @test photo_attenuation(exo_cut, SVector(1.0, 0.0, 0.0), 1.0) == 1.0e-5
         @test 1.0e-5 < photo_attenuation(exo_cut, SVector(-1.5, 2.3, 0.0), hypot(-1.5, 2.3)) < 1.0
@@ -265,9 +263,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             min_production = 1.0e-4,
             chapman_tau_max = 0.5,
         )
-        exo_tmax = build_exosphere_model(;
-            planet_radius = 1.0, components = [c1], optical_depth = od_tmax,
-        )
+        exo_tmax = ExosphereModel(p1; planet_radius = 1.0, optical_depth = od_tmax)
         @test photo_attenuation(exo_tmax, SVector(1.0, 0.0, 0.0), 1.0) ≈ 1.0e-4
 
         # Chapman function branches (y < 8, 8 <= y < 100, y >= 100 for dayside & nightside)
@@ -294,8 +290,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test 0.0 < area_straddle < 0.16
         @test sumN[1] > 0.0
 
-        c_wide = NeutralComponentCode(:exponential, 10.0, 1.0, 0.0, 0.01, "O")
-        exo_wide = build_exosphere_model(; planet_radius = 1.0, components = [c_wide])
+        p_wide = NeutralPopulation(
+            NeutralSpecies(; m = 16.0), ExponentialProfile(10.0, 1.0, 1.0);
+            temperature = ConstantTemperature(0.01),
+        )
+        exo_wide = ExosphereModel(p_wide; planet_radius = 1.0)
         fill!(sumN, 0.0)
         fill!(sumNA, 0.0)
         dx, dy, dz = 0.2, 1.0e-5, 1.0e-5
@@ -326,13 +325,13 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test local_scale_height(ch_p, 2.0) ≈ 2.0
         @test _alloc_neutral_density(ch_p, 2.0) == 0
 
-        ep = exosphere_profile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
+        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
         @test ep(1.0) ≈ 4.0
         @test ep(2.5, 0.0) ≈ 4.0 * exp(-1.0)
         @test ep(1.0, 0.3, 0.4) ≈ 4.0
         @test _alloc_exosphere_profile(ep, 1.5, 0.2, -0.1) == 0
 
-        haser = exosphere_profile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
+        haser = ExosphereProfile(; n0 = 9.0, r0 = 1.0, H = Inf, power = 2.0)
         @test haser(3.0, 0.0, 0.0) ≈ 1.0
     end
 
@@ -343,15 +342,19 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test shadow_factor(sc, -2.0, 1.5, 0.0) == 1.0
         @test shadow_factor(sc, -6.0, 0.5, 0.0) == 1.0
 
-        c1 = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-        c2 = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.01, "H")
-        od = OpticalDepth(; cross_sections = [0.05, 0.0], solar_dir = (1.0, 0.0, 0.0), chapman = true)
-        exo = build_exosphere_model(;
-            planet_radius = 1.0, components = [c1, c2], optical_depth = od, inner_radius = 1.0,
+        p1 = NeutralPopulation(
+            NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2);
+            temperature = ConstantTemperature(0.01),
         )
+        p2 = NeutralPopulation(
+            NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0);
+            temperature = ConstantTemperature(0.01),
+        )
+        od = OpticalDepth(; cross_sections = (0.05, 0.0), solar_dir = (1.0, 0.0, 0.0), chapman = true)
+        exo = ExosphereModel(p1, p2; planet_radius = 1.0, optical_depth = od, inner_radius = 1.0)
         @test n_components(exo) == 2
-        @test exo_component_density(exo, 0.9, 1) == 0.0
-        @test exo_density(exo, 1.0) ≈ 110.0
+        @test neutral_density(exo, 0.9; species = 1) == 0.0
+        @test neutral_density(exo, 1.0) ≈ 110.0
 
         @test chapman_function(20.0, 1.0) ≈ 1.0 atol = 0.05
         att_day = photo_attenuation(exo, SVector(1.5, 0.0, 0.0), 1.5)
@@ -514,16 +517,14 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test species_mass(exo_s, 1) == 16.0
         @test species_mass(exo_s, 2) == 1.0
 
-        # Exact parity with legacy NeutralComponentCode ExosphereModel
-        c_o = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-        c_h = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.02, "H")
+        # Exact parity between tuple-backed and vector-backed ExosphereModel
         od_v = OpticalDepth(; cross_sections = [0.05, 0.01], chapman = true)
-        exo_v = build_exosphere_model(; planet_radius = 1.0, components = [c_o, c_h], optical_depth = od_v)
+        exo_v = ExosphereModel(NeutralPopulation[pop_o, pop_h]; planet_radius = 1.0, optical_depth = od_v)
         x_q = SVector(1.4, 0.3, 0.0)
         r_q = norm(x_q)
-        @test exo_density(exo_s, r_q) ≈ exo_density(exo_v, r_q)
-        @test exo_component_density(exo_s, r_q, 1) ≈ exo_component_density(exo_v, r_q, 1)
-        @test exo_component_density(exo_s, r_q, 2) ≈ exo_component_density(exo_v, r_q, 2)
+        @test neutral_density(exo_s, r_q) ≈ neutral_density(exo_v, r_q)
+        @test neutral_density(exo_s, r_q; species = 1) ≈ neutral_density(exo_v, r_q; species = 1)
+        @test neutral_density(exo_s, r_q; species = 2) ≈ neutral_density(exo_v, r_q; species = 2)
         @test photo_attenuation(exo_s, x_q, r_q) ≈ photo_attenuation(exo_v, x_q, r_q)
 
         # Float32 tuple ExosphereModel isbits & inferred
@@ -535,7 +536,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         od32 = OpticalDepth(; cross_sections = (0.05f0,), chapman = true, FT = Float32)
         exo32 = ExosphereModel(pop_o32; planet_radius = 1.0f0, optical_depth = od32, FT = Float32)
         @test isbits(exo32)
-        @test (@inferred exo_density(exo32, 1.5f0)) isa Float32
+        @test (@inferred neutral_density(exo32, 1.5f0)) isa Float32
         @test (@inferred photo_attenuation(exo32, SVector(1.5f0, 0.0f0, 0.0f0), 1.5f0)) isa Float32
         sumN32 = zeros(Float32, 1)
         sumNA32 = zeros(Float32, 1)
@@ -767,7 +768,7 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         exp_p = ExponentialProfile(100.0, 1.0, 0.25)
         pl_p = PowerLawProfile(10.0, 1.0, 2.0)
         ch_p = ChamberlainProfile(50.0, 1.0, 2.0)
-        ep = exosphere_profile(; n0 = 10.0, r0 = 1.0, H = 0.5, power = 1.0)
+        ep = ExosphereProfile(; n0 = 10.0, r0 = 1.0, H = 0.5, power = 1.0)
         plume = PlumeProfile(;
             n0 = 20.0, origin = (0.0, 0.0, -1.0), axis = (0.0, 0.0, -1.0),
             r0 = 0.1, H = 0.5, k = 2.0, opening_angle = 0.4,
@@ -908,20 +909,20 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             @test neutral_density(pk, 2.0) ≈ 8.0 * 0.5^k
         end
 
-        ep = exosphere_profile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
+        ep = ExosphereProfile(; n0 = 4.0, r0 = 1.0, H = 0.5, center = (1.0, 0.0, 0.0))
         @test (@inferred ep(1.5)) isa Float64
         @test (@inferred ep(1.5, 0.2)) isa Float64
         @test (@inferred ep(1.5, 0.2, -0.1)) isa Float64
 
-        c1 = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-        c2 = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.01, "H")
-        c3 = NeutralComponentCode(:chamberlain, 50.0, 1.5, 0.0, 0.01, "He")
+        pop1 = NeutralPopulation(NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2); temperature = ConstantTemperature(0.01))
+        pop2 = NeutralPopulation(NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0); temperature = ConstantTemperature(0.01))
+        pop3 = NeutralPopulation(NeutralSpecies(; m = 4.0), ChamberlainProfile(50.0, 1.0, 1.5); temperature = ConstantTemperature(0.01))
         sc = ShadowCylinder(; solar_dir = (1.0, 0.0, 0.0), radius = 1.0, half_height = 5.0)
-        od_pl = OpticalDepth(; cross_sections = [0.05, 0.01, 0.02], chapman = false)
-        od_ch = OpticalDepth(; cross_sections = [0.05, 0.01, 0.02], chapman = true)
-        exo_sc = build_exosphere_model(; planet_radius = 1.0, components = [c1, c2, c3], shadow = sc, inner_radius = 1.0)
-        exo_od = build_exosphere_model(; planet_radius = 1.0, components = [c1, c2, c3], optical_depth = od_pl, inner_radius = 1.0)
-        exo_ch = build_exosphere_model(; planet_radius = 1.0, components = [c1, c2, c3], optical_depth = od_ch, inner_radius = 1.0)
+        od_pl = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = false)
+        od_ch = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = true)
+        exo_sc = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, shadow = sc, inner_radius = 1.0)
+        exo_od = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_pl, inner_radius = 1.0)
+        exo_ch = ExosphereModel(pop1, pop2, pop3; planet_radius = 1.0, optical_depth = od_ch, inner_radius = 1.0)
 
         x_day = SVector(1.5, 0.0, 0.0)
         x_night = SVector(-1.5, 0.5, 0.0)
@@ -929,9 +930,9 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         x_term = SVector(-0.15, 1.5, 0.0)
 
         @test (@inferred shadow_factor(sc, x_night)) == 0.0
-        @test (@inferred exo_component_density(exo_ch, 1.5, 1)) isa Float64
-        @test (@inferred exo_density(exo_ch, 1.5)) isa Float64
-        @test (@inferred exo_scale_height(exo_ch, 1.5, 1)) isa Float64
+        @test (@inferred neutral_density(exo_ch, 1.5; species = 1)) isa Float64
+        @test (@inferred neutral_density(exo_ch, 1.5)) isa Float64
+        @test (@inferred local_scale_height(exo_ch, 1.5; species = 1)) isa Float64
         @test (@inferred chapman_function(20.0, 0.7)) isa Float64
         @test (@inferred chapman_function(20.0, -0.1)) isa Float64
         @test (@inferred photo_attenuation(exo_sc, x_night, hypot(x_night...))) == 0.0
@@ -960,18 +961,10 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test _alloc_photoionization_rate(1.0e-6, 100.0, 0.85) == 0
         @test _alloc_charge_exchange_rate(2.0e-19, 5.0, 100.0, 4.0e5) == 0
 
-        # Tuple-backed isbits ExosphereModel zero-alloc & @inferred checks
-        pop1 = NeutralPopulation(NeutralSpecies(; m = 16.0), ExponentialProfile(100.0, 1.0, 0.2); temperature = ConstantTemperature(0.01))
-        pop2 = NeutralPopulation(NeutralSpecies(; m = 1.0), PowerLawProfile(10.0, 1.0, 2.0); temperature = ConstantTemperature(0.01))
-        pop3 = NeutralPopulation(NeutralSpecies(; m = 4.0), ChamberlainProfile(50.0, 1.0, 1.5); temperature = ConstantTemperature(0.01))
-        exo_tup = ExosphereModel(
-            pop1, pop2, pop3;
-            planet_radius = 1.0,
-            optical_depth = OpticalDepth(; cross_sections = (0.05, 0.01, 0.02), chapman = true),
-            inner_radius = 1.0,
-        )
+        # Tuple-backed & homogeneous vector ExosphereModel zero-alloc & @inferred checks
+        exo_tup = exo_ch
         @test isbits(exo_tup)
-        @test (@inferred exo_density(exo_tup, 1.5)) isa Float64
+        @test (@inferred neutral_density(exo_tup, 1.5)) isa Float64
         @test (@inferred neutral_state(exo_tup, x_day; species = 1)) isa NeutralState{Float64, Float64, Float64}
         ion = PlasmaState(5.0, SVector(-2.0, 0.0, 0.0), 0.1, 16.0)
         ch_pair = (Photoionization(1.0e-6), ResonantChargeExchange(2.0e-3))
@@ -981,6 +974,11 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
         @test _alloc_neutral_state(exo_tup, x_day, 1) == 0
         @test _alloc_couple_point!(exo_tup, x_day, ch_pair, ion, 1) == 0
         @test _alloc_integrate_box!(sumN, sumNA, exo_tup, x_day, SVector(0.2, 0.2, 0.2), 0, 1.0) == 0
+
+        pop1b = NeutralPopulation(NeutralSpecies(; m = 1.0), ExponentialProfile(10.0, 1.0, 0.5); temperature = ConstantTemperature(0.01))
+        exo_vec_hom = ExosphereModel([pop1, pop1b]; planet_radius = 1.0)
+        @test (@inferred neutral_density(exo_vec_hom, 1.5)) isa Float64
+        @test _alloc_exo_density(exo_vec_hom, 1.5) == 0
 
         # M1A regressions: large-r/H Chapman dayside, planetary shadow, offset center, GriddedNeutralField OpticalDepth
         @test chapman_function(2.0e5, 1.0) ≈ 1.0
@@ -1067,8 +1065,8 @@ Adapt.adapt_storage(::_TestFloat32Adaptor, x::Array{SVector{3, Float64}}) =
             exo_si = pfn()
             exo_cd = pfn(; scale = sc_m)
             @test isbits(exo_si) && isbits(exo_cd)
-            @test exo_density(exo_si, 1.2 * exo_si.Rp) > 0.0
-            @test exo_density(exo_cd, 1.2 * exo_cd.Rp) > 0.0
+            @test neutral_density(exo_si, 1.2 * exo_si.Rp) > 0.0
+            @test neutral_density(exo_cd, 1.2 * exo_cd.Rp) > 0.0
             @test isfinite(photo_attenuation(exo_cd, SVector(1.5 * exo_cd.Rp, 0.0, 0.0)))
         end
 

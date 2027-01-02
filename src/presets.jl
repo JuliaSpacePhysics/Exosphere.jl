@@ -193,7 +193,7 @@ function comet_exosphere(;
     n0_si = Float64(Q) / (4π * Float64(u_out) * rnuc_si * rnuc_si)
     rnuc = _scale_len(rnuc_si, scale, FT)
     c_vec = _preset_center(center, scale, FT)
-    prof = exosphere_profile(
+    prof = ExosphereProfile(
         ;
         n0 = _scale_den(n0_si, scale, FT),
         r0 = rnuc,

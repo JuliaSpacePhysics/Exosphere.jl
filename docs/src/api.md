@@ -64,7 +64,6 @@ KineticChamberlainProfile
 chamberlain_partition
 jeans_escape_flux
 ExosphereProfile
-exosphere_profile
 neutral_density
 local_scale_height
 DayNightProfile
@@ -81,7 +80,6 @@ DayNightTemperature
 neutral_velocity
 neutral_temperature
 NeutralPopulation
-NeutralComponentCode
 ```
 
 ## Multi-Component Exosphere & EUV Attenuation
@@ -92,13 +90,9 @@ ShadowCylinder
 OpticalDepth
 RayOpticalDepth
 ExosphereModel
-build_exosphere_model
 in_shadow
 shadow_factor
 n_components
-exo_component_density
-exo_density
-exo_scale_height
 chapman_function
 photo_attenuation
 ```
