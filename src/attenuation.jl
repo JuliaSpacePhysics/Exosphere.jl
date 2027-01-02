@@ -338,21 +338,21 @@ end
 end
 
 # ------------------------------------------------------------------------------
-# ExosphereModel (Unified Tuple-isbits & Legacy Vector-Compatible)
+# ExosphereModel
 # ------------------------------------------------------------------------------
 
 """
     ExosphereModel{FT<:AbstractFloat, Comps, Atten<:AbstractAttenuation} <: AbstractNeutralModel
     ExosphereModel(populations::NeutralPopulation...; planet_radius = 1.0,
-                   center = (0.0, 0.0, 0.0), attenuation = NoAttenuation(),
+                   center = (0.0, 0.0, 0.0), attenuation = nothing,
                    shadow = nothing, optical_depth = nothing,
                    inner_radius = 0.0, photochem_radius = 0.0, FT = Float64)
+    ExosphereModel(populations::Union{Tuple{Vararg{NeutralPopulation}}, AbstractVector{<:NeutralPopulation}};
+                   planet_radius = 1.0, ...)
 
 Multi-component planetary neutral exosphere with configurable EUV attenuation
-([`NoAttenuation`](@ref), [`ShadowCylinder`](@ref), [`OpticalDepth`](@ref), or
-[`RayOpticalDepth`](@ref)). Passing a tuple or varargs of [`NeutralPopulation`](@ref)
-instances constructs an `isbits`, GPU-ready model; [`build_exosphere_model`](@ref) also
-supports legacy `Vector{NeutralComponentCode}` specifications.
+(`nothing`, [`ShadowCylinder`](@ref), [`OpticalDepth`](@ref), or
+[`RayOpticalDepth`](@ref)).
 """
 struct ExosphereModel{
         FT <: AbstractFloat,
@@ -366,51 +366,21 @@ struct ExosphereModel{
     attenuation::Atten
     inner_radius::FT
     photochem_radius::FT
+    kB::FT
 end
 
-# Constant-folded backwards-compatible property access for `.shadow` and `.optical`
-@inline function Base.getproperty(exo::ExosphereModel, s::Symbol)
-    if s === :shadow
-        a = getfield(exo, :attenuation)
-        return a isa ShadowCylinder ? a : nothing
-    elseif s === :optical
-        a = getfield(exo, :attenuation)
-        return a isa OpticalDepth ? a : nothing
-    end
-    return getfield(exo, s)
-end
-
-Base.propertynames(::ExosphereModel, ::Bool = false) = (
-    :Rp, :inv_Rp, :center, :comps, :attenuation, :shadow, :optical,
-    :inner_radius, :photochem_radius,
-)
-
-# Legacy 7-argument positional constructor
-function ExosphereModel(
-        Rp::Real,
-        center::SVector{3, <:Real},
-        comps,
-        shadow::Union{Nothing, ShadowCylinder},
-        optical::Union{Nothing, OpticalDepth},
-        inner_radius::Real,
-        photochem_radius::Real,
-    )
-    (shadow !== nothing && optical !== nothing) && throw(
-        ArgumentError("ExosphereModel: shadow cylinder and optical-depth attenuation cannot both be set")
-    )
-    FT = float(promote_type(typeof(Rp), eltype(center), typeof(inner_radius), typeof(photochem_radius)))
-    Rp_f = FT(Rp)
-    inv_Rp = Rp_f > zero(FT) ? inv(Rp_f) : zero(FT)
-    atten = optical !== nothing ? optical : (shadow !== nothing ? shadow : NoAttenuation())
-    ctr = SVector{3, FT}(FT(center[1]), FT(center[2]), FT(center[3]))
-    return ExosphereModel{FT, typeof(comps), typeof(atten)}(
-        Rp_f, inv_Rp, ctr, comps, atten, FT(inner_radius), FT(photochem_radius),
-    )
-end
+@inline _model_kb(exo::ExosphereModel) = exo.kB
 
 function ExosphereModel(
         pop::NeutralPopulation,
         pops::NeutralPopulation...;
+        kw...,
+    )
+    return ExosphereModel((pop, pops...); kw...)
+end
+
+function ExosphereModel(
+        components::Union{Tuple{Vararg{NeutralPopulation}}, AbstractVector{<:NeutralPopulation}};
         planet_radius::Real = 1.0,
         center::Union{NTuple{3, Real}, SVector{3, <:Real}, AbstractVector{<:Real}} = (
             0.0, 0.0, 0.0,
@@ -420,38 +390,69 @@ function ExosphereModel(
         optical_depth::Union{Nothing, OpticalDepth} = nothing,
         inner_radius::Real = 0.0,
         photochem_radius::Real = 0.0,
+        kB::Real = KB_SI,
         FT::Type{<:AbstractFloat} = Float64,
     )
-    return build_exosphere_model(;
-        planet_radius = planet_radius,
-        components = (pop, pops...),
-        center = center,
-        attenuation = attenuation,
-        shadow = shadow,
-        optical_depth = optical_depth,
-        inner_radius = inner_radius,
-        photochem_radius = photochem_radius,
-        FT = FT,
+    kB_f = FT(kB)
+    (isfinite(kB_f) && kB_f > zero(FT)) ||
+        throw(ArgumentError("ExosphereModel requires finite kB > 0 (got $kB)"))
+    n_atten = (attenuation !== nothing) + (shadow !== nothing) + (optical_depth !== nothing)
+    n_atten > 1 && throw(
+        ArgumentError("ExosphereModel: at most one of attenuation, shadow, or optical_depth may be set")
+    )
+    isempty(components) &&
+        throw(ArgumentError("ExosphereModel: needs at least one NeutralPopulation"))
+    ctr_t = (FT(center[1]), FT(center[2]), FT(center[3]))
+    Rp_f = FT(planet_radius)
+    inv_Rp = Rp_f > zero(FT) ? inv(Rp_f) : zero(FT)
+    comps = components isa Tuple ? components : collect(components)
+    raw_atten = attenuation !== nothing ? attenuation :
+        optical_depth !== nothing ? optical_depth :
+        shadow !== nothing ? shadow : NoAttenuation()
+    atten_eff = if raw_atten isa OpticalDepth
+        od_eff = raw_atten
+        length(od_eff.sigma) == length(comps) ||
+            throw(ArgumentError("OpticalDepth: one cross section per neutral component required"))
+        for i in 1:length(comps)
+            od_eff.sigma[i] > 0 && _scale_height_at(comps, od_eff, Rp_f, i) <= 0 &&
+                throw(
+                ArgumentError(
+                    "OpticalDepth: component $i has a cross section but no usable scale height",
+                )
+            )
+        end
+        bi = od_eff.chapman_component
+        if od_eff.chapman && bi == 0
+            best = -one(FT)
+            bi = 1
+            for i in 1:length(comps)
+                h = _scale_height_at(comps, od_eff, Rp_f, i)
+                (od_eff.sigma[i] <= 0 || h <= 0) && continue
+                n_i = comps isa Tuple ?
+                    _at_density_r(comps, Rp_f, inv_Rp, Rp_f, inv_Rp, i, 1) :
+                    _component_density(comps[i], Rp_f, inv_Rp, Rp_f, inv_Rp)
+                τ = n_i * od_eff.sigma[i] * h
+                τ > best && ((best, bi) = (τ, i))
+            end
+        end
+        comps isa Tuple ? _static_optical(od_eff, Val(length(comps)), bi) :
+            _with_chapman_component(od_eff, bi)
+    elseif raw_atten isa RayOpticalDepth
+        length(raw_atten.sigma) == length(comps) ||
+            throw(ArgumentError("RayOpticalDepth: one cross section per neutral component required"))
+        raw_atten
+    else
+        raw_atten
+    end
+    ctr = SVector{3, FT}(ctr_t[1], ctr_t[2], ctr_t[3])
+    return ExosphereModel{FT, typeof(comps), typeof(atten_eff)}(
+        Rp_f, inv_Rp, ctr, comps, atten_eff, FT(inner_radius), FT(photochem_radius), kB_f,
     )
 end
 
 # ------------------------------------------------------------------------------
 # Component Density, Scale Height & Tuple-Unrolled Traversal Helpers
 # ------------------------------------------------------------------------------
-
-@inline @muladd function _component_density(
-        p::NeutralComponentCode, Rp::Real, inv_Rp::Real, r::Real, inv_r::Real,
-    )
-    T = float(promote_type(typeof(Rp), typeof(r)))
-    if p.kind == _EXO_EXPONENTIAL
-        return p.H > 0.0 ? T(p.n0) * exp(-(T(r) - T(Rp)) * p.inv_H) : zero(T)
-    elseif p.kind == _EXO_POWERLAW
-        return r > zero(r) ? T(p.n0) * _fast_pow(T(Rp) * inv_r, p.k) : zero(T)
-    else
-        return (Rp > zero(Rp) && r > zero(r)) ?
-            T(p.n0) * exp(-p.H * (T(inv_Rp) - inv_r)) : zero(T)
-    end
-end
 
 @inline function _component_density(
         p::NeutralPopulation, ::Real, ::Real, r::Real, ::Real,
@@ -460,59 +461,25 @@ end
 end
 
 @inline function _component_density_3d(
-        p::NeutralComponentCode, Rp::Real, inv_Rp::Real, ::SVector{3}, r::Real, inv_r::Real, t,
-    )
-    return _component_density(p, Rp, inv_Rp, r, inv_r)
-end
-
-@inline function _component_density_3d(
         p::NeutralPopulation, ::Real, ::Real, x::SVector{3}, ::Real, ::Real, t,
     )
     return neutral_density(p.profile, x; t = t)
 end
 
-@inline function _component_scale_height(p::NeutralComponentCode, r::Real)
-    T = float(typeof(r))
-    p.kind == _EXO_EXPONENTIAL && return T(max(p.H, 0.0))
-    p.kind == _EXO_CHAMBERLAIN && return p.H > 0.0 ? (T(r) * T(r)) * p.inv_H : zero(T)
-    return p.k > 0.0 ? T(r) / p.k : zero(T)
-end
-
 @inline _component_scale_height(p::NeutralPopulation, r::Real) =
     local_scale_height(p.profile, r)
-
-@inline _component_scale_height_3d(p::NeutralComponentCode, ::SVector{3}, r::Real, t) =
-    _component_scale_height(p, r)
 
 @inline _component_scale_height_3d(p::NeutralPopulation, x::SVector{3}, ::Real, t) =
     local_scale_height(p.profile, x; t = t)
 
-@inline _component_mass(::NeutralComponentCode, ::Type{FT}) where {FT} = one(FT)
-@inline _component_mass(p::NeutralPopulation, ::Type{FT}) where {FT} = FT(p.species.m)
+@inline _component_mass(p::NeutralPopulation, ::Type{FT}) where {FT} = FT(p.mass)
 
 @inline function _component_state(
-        p::NeutralComponentCode, Rp::Real, inv_Rp::Real, x::SVector{3}, r::Real, inv_r::Real,
-        t, kB::Number,
+        p::NeutralPopulation, Rp::Real, ::Real, x::SVector{3}, r::Real, ::Real, t,
     )
-    T = float(promote_type(typeof(Rp), eltype(x)))
-    n = r < Rp ? zero(T) : _component_density(p, Rp, inv_Rp, r, inv_r)
-    return NeutralState(n, SVector{3, T}(zero(T), zero(T), zero(T)), T(p.T0))
-end
-
-@inline function _component_state(
-        p::NeutralPopulation, Rp::Real, ::Real, x::SVector{3}, r::Real, ::Real, t, kB::Number,
-    )
-    st = neutral_state(p, x; t = t, kB = kB)
+    st = neutral_state(p, x; t = t)
     r < Rp && return NeutralState(zero(st.n), st.u, st.T)
     return st
-end
-
-@inline function _component_vdf(p::NeutralComponentCode, ::SVector{3}, t, kB::Number)
-    return Maxwellian(NeutralSpecies(; m = 1.0); T = p.T0, kB = kB)
-end
-
-@inline function _component_vdf(p::NeutralPopulation, x::SVector{3}, t, kB::Number)
-    return local_vdf(p, x; t = t, kB = kB)
 end
 
 # Zero-closure tuple recursive dispatch helpers (0 heap allocations, GPU-safe)
@@ -549,23 +516,14 @@ end
 
 @inline function _at_state(
         comps::Tuple{C, Vararg}, Rp::Real, inv_Rp::Real, x::SVector{3}, r::Real, inv_r::Real,
-        t, kB::Number, c::Int, idx::Int,
+        t, c::Int, idx::Int,
     ) where {C}
-    idx == c && return _component_state(comps[1], Rp, inv_Rp, x, r, inv_r, t, kB)
-    return _at_state(Base.tail(comps), Rp, inv_Rp, x, r, inv_r, t, kB, c, idx + 1)
+    idx == c && return _component_state(comps[1], Rp, inv_Rp, x, r, inv_r, t)
+    return _at_state(Base.tail(comps), Rp, inv_Rp, x, r, inv_r, t, c, idx + 1)
 end
 @inline _at_state(
-    ::Tuple{}, ::Real, ::Real, ::SVector{3}, ::Real, ::Real, t, ::Number, c::Int, ::Int,
+    ::Tuple{}, ::Real, ::Real, ::SVector{3}, ::Real, ::Real, t, c::Int, ::Int,
 ) = throw(BoundsError((), c))
-
-@inline function _at_vdf(
-        comps::Tuple{C, Vararg}, x::SVector{3}, t, kB::Number, c::Int, idx::Int,
-    ) where {C}
-    idx == c && return _component_vdf(comps[1], x, t, kB)
-    return _at_vdf(Base.tail(comps), x, t, kB, c, idx + 1)
-end
-@inline _at_vdf(::Tuple{}, ::SVector{3}, t, ::Number, c::Int, ::Int) =
-    throw(BoundsError((), c))
 
 @inline function _scale_height_at(
         comps::AbstractVector, ::Union{Nothing, NoAttenuation, ShadowCylinder, RayOpticalDepth},
@@ -613,110 +571,6 @@ end
     return T(_component_scale_height(comp, r))
 end
 
-# Normalize one entry in `components` tuple/vector into a NeutralPopulation or NeutralComponentCode
-function _normalize_component(c::NeutralComponentCode, ::Real, ::NTuple{3, Real}, ::Type{FT}) where {FT}
-    return c
-end
-
-function _normalize_component(c::NeutralPopulation, ::Real, ::NTuple{3, Real}, ::Type{FT}) where {FT}
-    return c
-end
-
-function _normalize_component(
-        p::AbstractNeutralProfile, ::Real, ::NTuple{3, Real}, ::Type{FT},
-    ) where {FT}
-    return NeutralPopulation(NeutralSpecies(; m = one(FT)), p; temperature = ConstantTemperature(one(FT)))
-end
-
-"""
-    build_exosphere_model(; planet_radius, components, center = (0.0, 0.0, 0.0),
-                          attenuation = nothing, shadow = nothing, optical_depth = nothing,
-                          inner_radius = 0.0, photochem_radius = 0.0,
-                          FT = Float64) -> ExosphereModel
-
-Construct and validate a multi-component [`ExosphereModel`](@ref) from either a non-empty
-vector of [`NeutralComponentCode`](@ref) (legacy `v0.1.0` path) or a tuple/vector of
-[`NeutralPopulation`](@ref) / [`AbstractNeutralProfile`](@ref) entries.
-
-At most one of `attenuation`, `shadow` ([`ShadowCylinder`](@ref)), or `optical_depth`
-([`OpticalDepth`](@ref)) may be provided; when none is given, [`NoAttenuation`](@ref) is
-used and [`photo_attenuation`](@ref) returns `1` everywhere. Passing a `Tuple` for
-`components` produces a 100% `isbits`, GPU-ready `ExosphereModel` (promoting `OpticalDepth`
-cross-section vectors to `SVector` automatically).
-"""
-function build_exosphere_model(;
-        planet_radius::Real,
-        components::Union{AbstractVector, Tuple},
-        center::Union{NTuple{3, Real}, SVector{3, <:Real}, AbstractVector{<:Real}} = (
-            0.0, 0.0, 0.0,
-        ),
-        attenuation::Union{Nothing, AbstractAttenuation} = nothing,
-        shadow::Union{Nothing, ShadowCylinder} = nothing,
-        optical_depth::Union{Nothing, OpticalDepth} = nothing,
-        inner_radius::Real = 0.0,
-        photochem_radius::Real = 0.0,
-        FT::Type{<:AbstractFloat} = Float64,
-    )
-    n_atten = (attenuation !== nothing) + (shadow !== nothing) + (optical_depth !== nothing)
-    n_atten > 1 && throw(
-        ArgumentError("ExosphereModel: shadow cylinder and optical-depth attenuation cannot both be set")
-    )
-    isempty(components) &&
-        throw(ArgumentError("ExosphereModel: needs at least one neutral component"))
-    ctr_t = (FT(center[1]), FT(center[2]), FT(center[3]))
-    Rp_f = FT(planet_radius)
-    inv_Rp = Rp_f > zero(FT) ? inv(Rp_f) : zero(FT)
-    comps = if components isa Tuple
-        map(c -> _normalize_component(c, Rp_f, ctr_t, FT), components)
-    elseif components isa AbstractVector{NeutralComponentCode}
-        NeutralComponentCode[c for c in components]
-    else
-        [_normalize_component(c, Rp_f, ctr_t, FT) for c in components]
-    end
-    raw_atten = attenuation !== nothing ? attenuation :
-        optical_depth !== nothing ? optical_depth :
-        shadow !== nothing ? shadow : NoAttenuation()
-    atten_eff = if raw_atten isa OpticalDepth
-        od_eff = raw_atten
-        length(od_eff.sigma) == length(comps) ||
-            throw(ArgumentError("OpticalDepth: one cross section per neutral component required"))
-        for i in 1:length(comps)
-            od_eff.sigma[i] > 0 && _scale_height_at(comps, od_eff, Rp_f, i) <= 0 &&
-                throw(
-                ArgumentError(
-                    "OpticalDepth: component $i has a cross section but no usable scale height",
-                )
-            )
-        end
-        bi = od_eff.chapman_component
-        if od_eff.chapman && bi == 0
-            best = -one(FT)
-            bi = 1
-            for i in 1:length(comps)
-                h = _scale_height_at(comps, od_eff, Rp_f, i)
-                (od_eff.sigma[i] <= 0 || h <= 0) && continue
-                n_i = comps isa Tuple ?
-                    _at_density_r(comps, Rp_f, inv_Rp, Rp_f, inv_Rp, i, 1) :
-                    _component_density(comps[i], Rp_f, inv_Rp, Rp_f, inv_Rp)
-                τ = n_i * od_eff.sigma[i] * h
-                τ > best && ((best, bi) = (τ, i))
-            end
-        end
-        comps isa Tuple ? _static_optical(od_eff, Val(length(comps)), bi) :
-            _with_chapman_component(od_eff, bi)
-    elseif raw_atten isa RayOpticalDepth
-        length(raw_atten.sigma) == length(comps) ||
-            throw(ArgumentError("RayOpticalDepth: one cross section per neutral component required"))
-        raw_atten
-    else
-        raw_atten
-    end
-    ctr = SVector{3, FT}(ctr_t[1], ctr_t[2], ctr_t[3])
-    return ExosphereModel{FT, typeof(comps), typeof(atten_eff)}(
-        Rp_f, inv_Rp, ctr, comps, atten_eff, FT(inner_radius), FT(photochem_radius),
-    )
-end
-
 # ------------------------------------------------------------------------------
 # ExosphereModel Query Methods
 # ------------------------------------------------------------------------------
@@ -738,26 +592,6 @@ end
     return @inbounds _component_mass(exo.comps[ci], FT)
 end
 
-"""
-    exo_component_density(exo::ExosphereModel, r::Real, c::Integer)
-
-Number density of neutral component `c` at radius `r` (zero inside `exo.Rp`).
-"""
-@inline function exo_component_density(exo::ExosphereModel{FT, <:Tuple}, r::Real, c::Integer) where {FT}
-    T = float(promote_type(FT, typeof(r)))
-    r < exo.Rp && return zero(T)
-    inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    return T(_at_density_r(exo.comps, exo.Rp, exo.inv_Rp, T(r), inv_r, Int(c), 1))
-end
-
-@inline function exo_component_density(exo::ExosphereModel{FT, <:AbstractVector}, r::Real, c::Integer) where {FT}
-    T = float(promote_type(FT, typeof(r)))
-    r < exo.Rp && return zero(T)
-    p = exo.comps[Int(c)]
-    inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    return T(_component_density(p, exo.Rp, exo.inv_Rp, r, inv_r))
-end
-
 # Tuple-unrolled radial and 3D density sums
 @inline _sum_exo_r(comps::Tuple{C}, Rp, inv_Rp, r, inv_r) where {C} =
     _component_density(comps[1], Rp, inv_Rp, r, inv_r)
@@ -771,50 +605,39 @@ end
     _component_density_3d(comps[1], Rp, inv_Rp, x, r, inv_r, t) +
     _sum_exo_3d(Base.tail(comps), Rp, inv_Rp, x, r, inv_r, t)
 
-"""
-    exo_density(exo::ExosphereModel, r::Real)
-
-Total neutral number density (sum over all components) at radius `r`.
-"""
-@inline function exo_density(exo::ExosphereModel{FT, <:Tuple}, r::Real) where {FT}
+@inline function neutral_density(
+        exo::ExosphereModel{FT, <:Tuple}, r::Real;
+        t = nothing, species::Union{Nothing, Integer} = nothing,
+    ) where {FT}
     T = float(promote_type(FT, typeof(r)))
     Rp = exo.Rp
     r < Rp && return zero(T)
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    return T(_sum_exo_r(exo.comps, Rp, exo.inv_Rp, T(r), inv_r))
+    if species === nothing
+        return T(_sum_exo_r(exo.comps, Rp, exo.inv_Rp, T(r), inv_r))
+    end
+    return T(_at_density_r(exo.comps, Rp, exo.inv_Rp, T(r), inv_r, Int(species), 1))
 end
 
-@inline function exo_density(exo::ExosphereModel{FT, <:AbstractVector}, r::Real) where {FT}
+@inline function neutral_density(
+        exo::ExosphereModel{FT, <:AbstractVector}, r::Real;
+        t = nothing, species::Union{Nothing, Integer} = nothing,
+    ) where {FT}
     T = float(promote_type(FT, typeof(r)))
     Rp = exo.Rp
     r < Rp && return zero(T)
     inv_Rp = exo.inv_Rp
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
+    if species !== nothing
+        p = exo.comps[Int(species)]
+        return T(_component_density(p, Rp, inv_Rp, T(r), inv_r))
+    end
     comps = exo.comps
     tot = zero(T)
     @inbounds for c in eachindex(comps)
         tot += _component_density(comps[c], Rp, inv_Rp, T(r), inv_r)
     end
     return tot
-end
-
-"""
-    exo_scale_height(exo::ExosphereModel, r::Real, c::Integer)
-
-Local scale height ``-1 / (d\\ln n / dr)`` of component `c` (or explicit optical-depth
-scale height); returns `0` when undefined.
-"""
-@inline function exo_scale_height(exo::ExosphereModel, r::Real, c::Integer)
-    ci = Int(c)
-    1 <= ci <= length(exo.comps) || throw(BoundsError(exo.comps, ci))
-    return _scale_height_at(exo.comps, exo.attenuation, r, ci)
-end
-
-# AbstractNeutralModel query methods for ExosphereModel
-@inline function neutral_density(
-        exo::ExosphereModel, r::Real; t = nothing, species::Union{Nothing, Integer} = nothing,
-    )
-    return species === nothing ? exo_density(exo, r) : exo_component_density(exo, r, species)
 end
 
 @inline function neutral_density(
@@ -857,7 +680,9 @@ end
 @inline function local_scale_height(
         exo::ExosphereModel, r::Real; t = nothing, species::Integer = 1,
     )
-    return exo_scale_height(exo, r, species)
+    ci = Int(species)
+    1 <= ci <= length(exo.comps) || throw(BoundsError(exo.comps, ci))
+    return _scale_height_at(exo.comps, exo.attenuation, r, ci)
 end
 
 @inline function local_scale_height(
@@ -865,24 +690,24 @@ end
     )
     xv = _as_svec3(x)
     r = _safe_norm(_relative_pos(exo.center, xv))
-    return exo_scale_height(exo, r, species)
+    return local_scale_height(exo, r; t = t, species = species)
 end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
     r = _safe_norm(d)
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
-    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kB, Int(species), 1)
+    return _at_state(exo.comps, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, Int(species), 1)
 end
 
 @inline function neutral_state(
         exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     ) where {FT}
     xv = _as_svec3(x)
     d = _relative_pos(exo.center, xv)
@@ -890,23 +715,7 @@ end
     T = float(promote_type(FT, typeof(r)))
     inv_r = r > zero(r) ? inv(T(r)) : zero(T)
     p = exo.comps[Int(species)]
-    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t, kB)
-end
-
-@inline function local_vdf(
-        exo::ExosphereModel{FT, <:Tuple}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
-    ) where {FT}
-    xv = _as_svec3(x)
-    return _at_vdf(exo.comps, xv, t, kB, Int(species), 1)
-end
-
-@inline function local_vdf(
-        exo::ExosphereModel{FT, <:AbstractVector}, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
-    ) where {FT}
-    xv = _as_svec3(x)
-    return _component_vdf(exo.comps[Int(species)], xv, t, kB)
+    return _component_state(p, exo.Rp, exo.inv_Rp, xv, T(r), inv_r, t)
 end
 
 # ------------------------------------------------------------------------------

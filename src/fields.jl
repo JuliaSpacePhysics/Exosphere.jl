@@ -96,6 +96,15 @@ struct SphericalNeutralGrid{FT <: AbstractFloat, VR <: AbstractVector{FT}} <:
     e_phi90::SVector{3, FT}
 end
 
+@inline function _orthonormal_perp_pair(a::SVector{3, FT}) where {FT}
+    ref = abs(a[1]) < FT(0.9) ? SVector{3, FT}(one(FT), zero(FT), zero(FT)) :
+        SVector{3, FT}(zero(FT), one(FT), zero(FT))
+    e1_raw = cross(a, ref)
+    e1 = e1_raw / norm(e1_raw)
+    e2 = cross(a, e1)
+    return e1, e2
+end
+
 function SphericalNeutralGrid(
         r::AbstractVector{<:Real};
         ntheta::Integer = 1,
@@ -375,20 +384,15 @@ Return a zero-allocation `@view` of all neutral macroparticles deposited since t
 """
     GriddedNeutralField{G, AN, AU, AT, M, Src, PB, Atten, BG, FT} <: AbstractNeutralModel
     GriddedNeutralField(grid::AbstractNeutralGrid, nspecies::Integer;
-                        masses = ones(FT, nspecies), two_way = false,
-                        particle_capacity = 0, attenuation = NoAttenuation(),
-                        background = nothing, planet_radius = 0.0, FT = Float64)
+                        masses, two_way = false, particle_capacity = 0,
+                        attenuation = NoAttenuation(), background = nothing,
+                        planet_radius = 0.0, kB = KB_SI, FT = Float64)
+    GriddedNeutralField(grid::AbstractNeutralGrid, model::ExosphereModel;
+                        two_way = false, particle_capacity = 0, ...)
 
-Structured-grid neutral atmosphere container supporting both read-only tabulated 3D
-backgrounds (`two_way = false` -> [`OneWayCoupling`](@ref)) and live two-way coupled
-simulations (`two_way = true` or `particle_capacity > 0` -> [`TwoWayCoupling`](@ref)).
-
-Supports:
-- Direct `@inbounds` cell indexing via `CartesianIndex` (matched plasma/neutral grids)
-- Zero-allocation linear/bilinear/trilinear interpolation at continuous 3D positions `x`
-- Conservative adjoint CIC deposition onto `sources` at continuous 3D positions `x`
-- Optional far-field `background::AbstractNeutralModel` outside the neutral grid domain
-- GPU array migration via `ExosphereAdaptExt` (`Adapt.adapt(CuArray, field)`).
+Structured-grid neutral atmosphere container supporting read-only tabulated 3D backgrounds
+and independent moment-source (`two_way = true`) or particle (`particle_capacity > 0`)
+feedback buffers.
 """
 struct GriddedNeutralField{
         G <: AbstractNeutralGrid,
@@ -412,29 +416,34 @@ struct GriddedNeutralField{
     attenuation::Atten
     background::BG
     Rp::FT
+    kB::FT
 end
+
+@inline _model_kb(f::GriddedNeutralField) = f.kB
 
 function GriddedNeutralField(
         grid::AbstractNeutralGrid,
         nspecies::Integer;
-        masses::Union{Nothing, AbstractVector{<:Real}, Tuple{Vararg{Real}}} = nothing,
+        masses::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}},
         two_way::Bool = false,
         particle_capacity::Integer = 0,
         attenuation::AbstractAttenuation = NoAttenuation(),
         background::Union{Nothing, AbstractNeutralModel} = nothing,
         planet_radius::Real = 0.0,
+        kB::Real = KB_SI,
         FT::Type{<:AbstractFloat} = Float64,
     )
     ns = Int(nspecies)
     ns >= 1 || throw(ArgumentError("GriddedNeutralField requires nspecies >= 1"))
+    kB_f = FT(kB)
+    (isfinite(kB_f) && kB_f > zero(FT)) ||
+        throw(ArgumentError("GriddedNeutralField requires finite kB > 0 (got $kB)"))
     dims = _grid_dims(grid)
     shape = (dims..., ns)
     n_arr = zeros(FT, shape)
     u_arr = fill(SVector{3, FT}(zero(FT), zero(FT), zero(FT)), shape)
     T_arr = zeros(FT, shape)
-    m_vec = if masses === nothing
-        ones(FT, ns)
-    elseif masses isa Tuple
+    m_vec = if masses isa Tuple
         length(masses) == ns ||
             throw(ArgumentError("GriddedNeutralField: masses length must equal nspecies"))
         SVector{length(masses), FT}(ntuple(i -> FT(masses[i]), Val(length(masses))))
@@ -455,23 +464,41 @@ function GriddedNeutralField(
         typeof(grid), typeof(n_arr), typeof(u_arr), typeof(T_arr), typeof(m_vec),
         typeof(src), typeof(pbuf), typeof(attenuation), typeof(background), FT,
     }(
-        grid, n_arr, u_arr, T_arr, m_vec, src, pbuf, attenuation, background, FT(planet_radius),
+        grid, n_arr, u_arr, T_arr, m_vec, src, pbuf, attenuation, background, FT(planet_radius), kB_f,
     )
 end
 
-@inline _coupling_mode_from(::Nothing, ::Nothing) = OneWayCoupling()
-@inline _coupling_mode_from(
-    ::Union{Nothing, NeutralSourceBuffer}, ::Union{Nothing, NeutralParticleBuffer},
-) = TwoWayCoupling()
-
-@inline coupling_mode(f::GriddedNeutralField) = _coupling_mode_from(f.sources, f.particles)
+function GriddedNeutralField(
+        grid::AbstractNeutralGrid,
+        model::ExosphereModel{MFT};
+        two_way::Bool = false,
+        particle_capacity::Integer = 0,
+        attenuation::AbstractAttenuation = model.attenuation,
+        background::Union{Nothing, AbstractNeutralModel} = nothing,
+        planet_radius::Real = model.Rp,
+        FT::Type{<:AbstractFloat} = MFT,
+    ) where {MFT}
+    ns = n_components(model)
+    masses = [FT(species_mass(model, s)) for s in 1:ns]
+    return GriddedNeutralField(
+        grid, ns;
+        masses = masses,
+        two_way = two_way,
+        particle_capacity = particle_capacity,
+        attenuation = attenuation,
+        background = background,
+        planet_radius = planet_radius,
+        kB = model.kB,
+        FT = FT,
+    )
+end
 
 @inline n_components(f::GriddedNeutralField) = size(f.n, ndims(f.n))
 @inline species_mass(f::GriddedNeutralField, c::Integer = 1) = @inbounds f.masses[Int(c)]
 @inline neutral_sources(f::GriddedNeutralField) = f.sources
 @inline neutral_particles(f::GriddedNeutralField) = f.particles
 
-function _reset_sources!(::TwoWayCoupling, f::GriddedNeutralField)
+function reset_sources!(f::GriddedNeutralField)
     f.sources !== nothing && reset_sources!(f.sources)
     f.particles !== nothing && reset_sources!(f.particles)
     return f
@@ -497,7 +524,7 @@ end
 # Direct cell-index queries (zero interpolation overhead on matched grids)
 @inline function neutral_state(
         f::GriddedNeutralField, idx::CartesianIndex;
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     )
     s = Int(species)
     @inbounds return NeutralState(f.n[idx, s], f.u[idx, s], f.T[idx, s])
@@ -518,31 +545,31 @@ end
 end
 
 @inline function _fallback_state_bg(
-        ::Nothing, ::Type{FT}, x::SVector{3}, t, species::Int, kB::Number,
+        ::Nothing, ::Type{FT}, x::SVector{3}, t, species::Int,
     ) where {FT}
     T = float(promote_type(FT, eltype(x)))
     return NeutralState(zero(T), SVector{3, T}(zero(T), zero(T), zero(T)), zero(T))
 end
 
 @inline function _fallback_state_bg(
-        bg::AbstractNeutralModel, ::Type{FT}, x::SVector{3}, t, species::Int, kB::Number,
+        bg::AbstractNeutralModel, ::Type{FT}, x::SVector{3}, t, species::Int,
     ) where {FT}
-    return neutral_state(bg, x; t = t, species = species, kB = kB)
+    return neutral_state(bg, x; t = t, species = species)
 end
 
 @inline function _fallback_state(
-        f::GriddedNeutralField, x::SVector{3}, t, species::Int, kB::Number,
+        f::GriddedNeutralField, x::SVector{3}, t, species::Int,
     )
-    return _fallback_state_bg(f.background, eltype(f.n), x, t, species, kB)
+    return _fallback_state_bg(f.background, eltype(f.n), x, t, species)
 end
 
 # 1D, 2D, 3D Cartesian interpolation
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{1, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{1, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
-    ok1 || return _fallback_state(f, x, t, s, kB)
+    ok1 || return _fallback_state(f, x, t, s)
     a0 = one(w1) - w1
     @inbounds begin
         n = a0 * f.n[i0, s] + w1 * f.n[i1, s]
@@ -553,12 +580,12 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{2, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{2, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
-    (ok1 && ok2) || return _fallback_state(f, x, t, s, kB)
+    (ok1 && ok2) || return _fallback_state(f, x, t, s)
     a1 = one(w1) - w1
     a2 = one(w2) - w2
     w00 = a1 * a2
@@ -577,13 +604,13 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{CartesianNeutralGrid{3, FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{CartesianNeutralGrid{3, FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     ok1, i0, i1, w1 = _axis_interp(x[1], g.origin[1], g.inv_dx[1], g.dims[1])
     ok2, j0, j1, w2 = _axis_interp(x[2], g.origin[2], g.inv_dx[2], g.dims[2])
     ok3, k0, k1, w3 = _axis_interp(x[3], g.origin[3], g.inv_dx[3], g.dims[3])
-    (ok1 && ok2 && ok3) || return _fallback_state(f, x, t, s, kB)
+    (ok1 && ok2 && ok3) || return _fallback_state(f, x, t, s)
     a1 = one(w1) - w1
     a2 = one(w2) - w2
     a3 = one(w3) - w3
@@ -632,12 +659,12 @@ end
 end
 
 @inline function _interp_state(
-        f::GriddedNeutralField{<:SphericalNeutralGrid{FT}}, x::SVector{3}, t, s::Int, kB::Number,
+        f::GriddedNeutralField{<:SphericalNeutralGrid{FT}}, x::SVector{3}, t, s::Int,
     ) where {FT}
     g = f.grid
     r, th, ph = _spherical_coords(g, x)
     @inbounds begin
-        (r < g.r[1] || r > g.r[end]) && return _fallback_state(f, x, t, s, kB)
+        (r < g.r[1] || r > g.r[end]) && return _fallback_state(f, x, t, s)
         ir = _find_bracket(g.r, r)
         wr = (r - g.r[ir]) / (g.r[ir + 1] - g.r[ir])
         ar = one(wr) - wr
@@ -712,10 +739,10 @@ end
 
 @inline function neutral_state(
         f::GriddedNeutralField, x::AbstractVector{<:Real};
-        t = nothing, species::Integer = 1, kB::Number = 1,
+        t = nothing, species::Integer = 1,
     )
     xv = _as_svec3(x)
-    st = _interp_state(f, xv, t, Int(species), kB)
+    st = _interp_state(f, xv, t, Int(species))
     if f.Rp > zero(f.Rp) && _grid_radius(f.grid, xv) < f.Rp
         return NeutralState(zero(st.n), st.u, st.T)
     end
@@ -735,15 +762,6 @@ end
         tot += neutral_state(f, xv; t = t, species = s).n
     end
     return tot
-end
-
-@inline function local_vdf(
-        f::GriddedNeutralField, loc::Union{CartesianIndex, AbstractVector{<:Real}};
-        t = nothing, species::Integer = 1, kB::Number = 1,
-    )
-    ns = neutral_state(f, loc; t = t, species = species, kB = kB)
-    sp = NeutralSpecies(; m = species_mass(f, species))
-    return _local_vdf_from_uT(sp, ns.u, ns.T, kB)
 end
 
 @inline function local_scale_height(
@@ -870,12 +888,11 @@ end
 @inline _cic_weight(w, g::AbstractNeutralGrid, idx::CartesianIndex, src_vol::Real) =
     w * (src_vol / cell_volume(g, idx))
 
-@inline function _deposit_neutral_source!(
-        ::TwoWayCoupling,
+@inline function deposit_neutral_source!(
         f::GriddedNeutralField,
         idx::CartesianIndex,
         src::MomentSource,
-        species::Integer,
+        species::Integer = 1;
         source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
@@ -976,12 +993,11 @@ end
     return nothing
 end
 
-@inline function _deposit_neutral_source!(
-        ::TwoWayCoupling,
+@inline function deposit_neutral_source!(
         f::GriddedNeutralField,
         x::AbstractVector{<:Real},
         src::MomentSource,
-        species::Integer,
+        species::Integer = 1;
         source_volume::Union{Nothing, Real} = nothing,
     )
     buf = f.sources
@@ -990,8 +1006,8 @@ end
     return nothing
 end
 
-@inline function _deposit_neutral_particle!(
-        ::TwoWayCoupling, f::GriddedNeutralField, p::NeutralParticle,
+@inline function deposit_neutral_particle!(
+        f::GriddedNeutralField, p::NeutralParticle,
     )
     pbuf = f.particles
     pbuf === nothing && return nothing
@@ -1011,7 +1027,7 @@ Populate `field.n`, `field.u`, and `field.T` at every cell center from `model`, 
 seamless transition from a static one-way exosphere to a two-way dynamic grid.
 """
 function sample_to_grid!(
-        field::GriddedNeutralField, model::AbstractNeutralModel; t = nothing, kB::Number = 1,
+        field::GriddedNeutralField, model::AbstractNeutralModel; t = nothing,
     )
     ns = n_components(field)
     ns == n_components(model) || throw(
@@ -1019,12 +1035,27 @@ function sample_to_grid!(
             "sample_to_grid!: species count mismatch ($(ns) vs $(n_components(model)))",
         ),
     )
+    mkb = _model_kb(model)
+    isapprox(Float64(field.kB), Float64(mkb); rtol = 1.0e-5) || throw(
+        ArgumentError(
+            "sample_to_grid!: thermal convention mismatch (field kB = $(field.kB) vs model kB = $(mkb))",
+        ),
+    )
+    for s in 1:ns
+        mf = Float64(species_mass(field, s))
+        mm = Float64(species_mass(model, s))
+        isapprox(mf, mm; rtol = 1.0e-5) || throw(
+            ArgumentError(
+                "sample_to_grid!: mass mismatch for species $s (field = $mf vs model = $mm)",
+            ),
+        )
+    end
     FT = eltype(field.n)
     dims = _grid_dims(field.grid)
     for s in 1:ns
         for idx in CartesianIndices(dims)
             x = cell_center(field.grid, idx)
-            st = neutral_state(model, x; t = t, species = s, kB = kB)
+            st = neutral_state(model, x; t = t, species = s)
             @inbounds begin
                 field.n[idx, s] = FT(st.n)
                 field.u[idx, s] = SVector{3, FT}(FT(st.u[1]), FT(st.u[2]), FT(st.u[3]))

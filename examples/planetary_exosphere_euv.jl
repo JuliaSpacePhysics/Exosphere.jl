@@ -14,29 +14,41 @@ function run_planetary_exosphere_euv(;
         outpath::AbstractString = isempty(ARGS) ? joinpath(@__DIR__, "planetary_exosphere_euv.png") : ARGS[1],
     )
     # 3-component Mars-like exosphere in planetary radius units (R_p = 1.0), Sun along +x
-    o_comp = NeutralComponentCode(:exponential, 120.0, 0.18, 0.0, 0.01, "O (Exp)")
-    h_comp = NeutralComponentCode(:powerlaw, 12.0, 0.0, 2.0, 0.01, "H (PowerLaw)")
-    he_comp = NeutralComponentCode(:chamberlain, 35.0, 1.8, 0.0, 0.01, "He (Chamberlain)")
-    comps = [o_comp, h_comp, he_comp]
+    pop_o = NeutralPopulation(
+        ExponentialProfile(120.0, 1.0, 0.18);
+        mass = 16.0,
+        temperature = 0.01,
+    )
+    pop_h = NeutralPopulation(
+        PowerLawProfile(12.0, 1.0, 2.0);
+        mass = 1.0,
+        temperature = 0.01,
+    )
+    pop_he = NeutralPopulation(
+        ChamberlainProfile(35.0, 1.0, 1.8);
+        mass = 4.0,
+        temperature = 0.01,
+    )
 
     od = OpticalDepth(;
-        cross_sections = [0.06, 0.01, 0.02],
+        cross_sections = (0.06, 0.01, 0.02),
         solar_dir = (1.0, 0.0, 0.0),
         chapman = true,
     )
-    exo = build_exosphere_model(;
+    exo = ExosphereModel(
+        pop_o, pop_h, pop_he;
         planet_radius = 1.0,
-        components = comps,
         optical_depth = od,
         inner_radius = 1.0,
+        kB = 1.0,
     )
 
     # Panel 1: Radial neutral density profiles
     rs = collect(range(1.0, 4.0; length = 300))
-    n_O = [exo_component_density(exo, r, 1) for r in rs]
-    n_H = [exo_component_density(exo, r, 2) for r in rs]
-    n_He = [exo_component_density(exo, r, 3) for r in rs]
-    n_tot = [exo_density(exo, r) for r in rs]
+    n_O = [neutral_density(exo, r; species = 1) for r in rs]
+    n_H = [neutral_density(exo, r; species = 2) for r in rs]
+    n_He = [neutral_density(exo, r; species = 3) for r in rs]
+    n_tot = [neutral_density(exo, r) for r in rs]
 
     # Panels 2 & 3: Equatorial plane (z = 0) EUV attenuation & photoionization rate
     xs = collect(range(-2.5, 2.5; length = 240))
@@ -50,8 +62,8 @@ function run_planetary_exosphere_euv(;
         r < exo.Rp && continue
         pos = SVector{3, Float64}(x, y, 0.0)
         a = photo_attenuation(exo, pos, r)
-        n = exo_density(exo, r)
-        q = photoionization_rate(nu_photo, n, a)
+        n = neutral_density(exo, r)
+        q = Exosphere.photoionization_rate(nu_photo, n, a)
         atten[i, j] = a
         log10_q[i, j] = log10(max(q, 1.0e-14))
     end

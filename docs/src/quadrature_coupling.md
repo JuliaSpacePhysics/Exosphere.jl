@@ -1,25 +1,21 @@
-# Sources, Quadrature & Performance
+# Sources, Quadrature & Benchmarks
 
-## Ion–Neutral Source Rates & `Float32` Usage
+## Ion–Neutral Source Rates & Single Precision
 
-`Exosphere.jl` provides `@inline`, zero-allocation source-rate kernels for hybrid-PIC and
-kinetic/fluid plasma solvers:
+`Exosphere.photoionization_rate(nu_photo, neutral_n, atten = 1.0)` computes
+$q_{\text{photo}} = \nu_{\text{photo}} \, n_n \, A$, and
+`Exosphere.charge_exchange_rate(sigma_cx, ion_n, neutral_n, v_rel)` computes
+$R_{\text{cx}} = \sigma_{\text{cx}} \, n_i \, n_n \, v_{\text{rel}}$.
 
-- [`photoionization_rate`](@ref)`(nu_photo, neutral_n, atten = 1.0)` computes
-  $q_{\text{photo}} = \nu_{\text{photo}} \, n_n \, A$.
-- [`charge_exchange_rate`](@ref)`(sigma_cx, ion_n, neutral_n, v_rel)` computes
-  $R_{\text{cx}} = \sigma_{\text{cx}} \, n_i \, n_n \, v_{\text{rel}}$.
-
-Single-component profiles (`ExponentialProfile`, `PowerLawProfile`, `ChamberlainProfile`)
-also accept `FT = Float32` for low-memory and GPU-kernel evaluations:
+Profiles and models also accept `FT = Float32` for single-precision simulations:
 
 ````@example sources_f32
 using Exosphere
 
 exp32 = ExponentialProfile(10.0f0, 1.0f0, 0.5f0; FT = Float32)
 n32 = neutral_density(exp32, 1.5f0)
-q32 = photoionization_rate(1.0f-6, n32, 0.8f0)
-cx32 = charge_exchange_rate(2.0f-19, 5.0f0, n32, 4.0f5)
+q32 = Exosphere.photoionization_rate(1.0f-6, n32, 0.8f0)
+cx32 = Exosphere.charge_exchange_rate(2.0f-19, 5.0f0, n32, 4.0f5)
 
 println("n32  = ", n32, " (", typeof(n32), ")")
 println("q32  = ", q32, " (", typeof(q32), ")")
@@ -30,7 +26,7 @@ println("cx32 = ", cx32, " (", typeof(cx32), ")")
 
 When computing cell-integrated neutral column densities `sumN` and EUV-attenuated
 production weights `sumNA` on Cartesian or AMR grids near a planetary obstacle,
-[`integrate_exosphere_box!`](@ref) recursively refines each axis-aligned box `(c, h)`
+`Exosphere.integrate_exosphere_box!` recursively refines each axis-aligned box `(c, h)`
 around `exo.center` up to depth `8`:
 
 1. **Interior cull**: Boxes fully inside the inner sphere ($r + \text{half\_diag} \le r_{\text{cut}}$)
@@ -39,8 +35,8 @@ around `exo.center` up to depth `8`:
    axis has $h_d \le 0$ for 2D simulations) whenever $h_{\max} > 2 H_{\text{steep}}$ in the
    exterior, or $h_{\max} > 0.5 H_{\text{steep}}$ if the box straddles $r = r_{\text{cut}}$.
 3. **Sub-cell boundary volume fraction**: Straddling leaf cells estimate the exterior
-   fraction using a SIMD-vectorized $4 \times 4 \times 4$ (3D) or $4 \times 4$ (2D)
-   midpoint lattice against $r_{\text{cut}}^2$.
+   fraction using a $4 \times 4 \times 4$ (3D) or $4 \times 4$ (2D) midpoint lattice against
+   $r_{\text{cut}}^2$.
 4. **Finite-cell $\sinh(b)/b$ correction**: Non-straddling leaf cells multiply each
    component's density by $\prod_{d} \sinh(b_d)/b_d$ with
    $b_d = \frac{h_d |c_d|}{2 r H_c}$, preserving exact exponential cell averages across
@@ -48,25 +44,33 @@ around `exo.center` up to depth `8`:
 
 ````@example box_quadrature
 using Exosphere
-using StaticArrays
+using StaticArrays: SVector
 
-o_comp = NeutralComponentCode(:exponential, 100.0, 0.2, 0.0, 0.01, "O")
-h_comp = NeutralComponentCode(:powerlaw, 10.0, 0.0, 2.0, 0.01, "H")
-od = OpticalDepth(; cross_sections = [0.05, 0.01], solar_dir = (1.0, 0.0, 0.0), chapman = true)
-exo = build_exosphere_model(; planet_radius = 1.0, components = [o_comp, h_comp], optical_depth = od)
+pop_o = NeutralPopulation(
+    ExponentialProfile(100.0, 1.0, 0.2);
+    mass = 16.0,
+    temperature = 0.01,
+)
+pop_h = NeutralPopulation(
+    PowerLawProfile(10.0, 1.0, 2.0);
+    mass = 1.0,
+    temperature = 0.01,
+)
+od = OpticalDepth(; cross_sections = (0.05, 0.01), solar_dir = (1.0, 0.0, 0.0), chapman = true)
+exo = ExosphereModel(pop_o, pop_h; planet_radius = 1.0, optical_depth = od, kB = 1.0)
 
-sumN = zeros(n_components(exo))
-sumNA = zeros(n_components(exo))
+sumN = zeros(Exosphere.n_components(exo))
+sumNA = zeros(Exosphere.n_components(exo))
 
 # Exterior 3D box
-vol_3d = integrate_exosphere_box!(sumN, sumNA, exo, SVector(1.5, 0.0, 0.0), SVector(0.2, 0.2, 0.2), 0, 1.0)
+vol_3d = Exosphere.integrate_exosphere_box!(sumN, sumNA, exo, SVector(1.5, 0.0, 0.0), SVector(0.2, 0.2, 0.2), 0, 1.0)
 println("3D exterior vol = ", round(vol_3d; sigdigits = 4),
     ", sumN = ", round.(sumN; sigdigits = 4), ", sumNA = ", round.(sumNA; sigdigits = 4))
 
 # Boundary-straddling 2D cell (h[3] = 0.0)
 fill!(sumN, 0.0)
 fill!(sumNA, 0.0)
-area_2d = integrate_exosphere_box!(sumN, sumNA, exo, SVector(1.05, 0.1, 0.0), SVector(0.4, 0.4, 0.0), 0, 1.0)
+area_2d = Exosphere.integrate_exosphere_box!(sumN, sumNA, exo, SVector(1.05, 0.1, 0.0), SVector(0.4, 0.4, 0.0), 0, 1.0)
 println("2D straddle area = ", round(area_2d; sigdigits = 4),
     ", sumN = ", round.(sumN; sigdigits = 4), ", sumNA = ", round.(sumNA; sigdigits = 4))
 ````
@@ -86,14 +90,10 @@ To run the example locally and save the figure:
 julia --project=/path/to/env-with-CairoMakie examples/planetary_exosphere_euv.jl
 ```
 
-## Performance Benchmarks
+## Benchmarks
 
-The [`benchmark/benchmarks.jl`](https://github.com/JuliaSpacePhysics/Exosphere.jl/blob/main/benchmark/benchmarks.jl)
-suite tracks profile evaluations, shadow/optical-depth/Chapman attenuation, batched
-photoionization, and 2D/3D adaptive box quadrature using `BenchmarkTools.jl` and
-`AirspeedVelocity.jl`:
+Benchmarks are defined in [`benchmark/benchmarks.jl`](https://github.com/JuliaSpacePhysics/Exosphere.jl/blob/main/benchmark/benchmarks.jl):
 
 ```bash
-cd Exosphere.jl && benchpkg Exosphere --rev=main,dirty
+julia --project=benchmark -e 'using BenchmarkTools; include("benchmark/benchmarks.jl"); run(SUITE)'
 ```
-
